@@ -250,7 +250,9 @@ def test_backup_init_create_calls_gh(
     assert result.exit_code == 0, result.output
     assert created == ["o/r"]
 
-    elsewhere = runner.invoke(app, _init_args(data_dir, "/tmp/elsewhere.git", "--create", "--yes"))
+    elsewhere = runner.invoke(
+        app, _init_args(data_dir, str(data_dir / "elsewhere.git"), "--create", "--yes")
+    )
     assert elsewhere.exit_code == 1, elsewhere.output
     assert "needs a github.com remote" in " ".join(elsewhere.output.split())
 

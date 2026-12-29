@@ -603,7 +603,8 @@ def test_run_backup_masks_a_token_that_follows_a_newline(env: Any) -> None:
 def test_run_backup_re_exports_sessions_missing_from_a_recreated_clone(env: Any) -> None:
     _ingest(env.store, _session_file(env.tmp, "s-one", "hello"))
     run_backup(env.sqlite, env.data_dir, push=False)  # committed locally, never pushed
-    shutil.rmtree(env.repo.path)
+    # Move the old clone aside. Git objects may be read-only on Windows.
+    env.repo.path.rename(env.tmp / "old-clone")
     GitRepo.init(env.repo.path, str(env.bare))
 
     assert backup_status(env.data_dir, env.sqlite)["pending"] == 1

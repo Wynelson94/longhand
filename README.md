@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/longhand?label=PyPI&color=blue)](https://pypi.org/project/longhand/)
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-838%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-842%20passing-brightgreen)
 ![Local](https://img.shields.io/badge/100%25-local-informational)
 [![SafeSkill 93/100](https://img.shields.io/badge/SafeSkill-93%2F100_Verified%20Safe-brightgreen)](https://safeskill.dev/scan/wynelson94-longhand)
 
@@ -57,7 +57,7 @@ Your database needs nothing. Migrations are automatic and a 0.11+ store opens on
 - Hooks can no longer exit nonzero — failures become breadcrumbs in `~/.longhand/logs/` and two new `doctor` rows (`Hook errors`, `Transcript format`) keep them visible.
 - "Today"/"yesterday" recall windows now follow your local calendar day instead of UTC's; rankings may shift once if you're not in UTC.
 - Windows users: this release fixes a serious bug where the ingest-lock liveness check could terminate other longhand processes.
-- New: `LONGHAND_DATA_DIR` relocates the store for the CLI, hooks, and MCP server in one move — except `longhand config --set`, which always writes `~/.longhand/config.json` regardless of the relocated store ([#96](https://github.com/Wynelson94/longhand/issues/96); `--edit` is currently a no-op, same issue). `status --json` / `doctor --json` for scripting.
+- New: `LONGHAND_DATA_DIR` relocates the store for the CLI, hooks, and MCP server in one move. `longhand config --set` and `--show` use the selected store, with `--data-dir` taking precedence. [`--edit` remains a no-op](https://github.com/Wynelson94/longhand/issues/96). `status --json` / `doctor --json` for scripting.
 
 **Upgrading to 0.9.0?** Live ingestion captures sessions in flight, plan history is preserved as first-class data, and an optional reconciler job keeps the index honest in the background:
 
@@ -95,7 +95,7 @@ longhand analyze --all           # fill in episodes + segments + project/session
 
 `search`, timelines, file history, and commit lookup all work immediately after `--skip-analysis` — every event is embedded regardless of this flag. `recall`'s episode/segment narrative and `recall_project_status` need the `analyze --all` pass to have data to draw on. Typical throughput on an M-class Mac is ~1–2 sessions/sec for full analysis.
 
-> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 838 unit tests passing.*
+> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 842 tests in the suite.*
 
 **Full docs:** [Longhand Wiki](https://github.com/Wynelson94/longhand/wiki) — getting started, CLI reference, MCP tools reference, architecture, and troubleshooting.
 
@@ -604,7 +604,7 @@ Longhand is flat-cost: the cap is per-call, not per-corpus. Recalling across 10 
 
 ---
 
-838 unit tests passing, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions on the main store-open path (several early-write paths don't yet apply that mode — [#99](https://github.com/Wynelson94/longhand/issues/99)); all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, posthog, typer, rich, pydantic, mcp.
+842 tests in the suite, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions on the main store-open path (several early-write paths don't yet apply that mode — [#99](https://github.com/Wynelson94/longhand/issues/99)); all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
 
 ---
 

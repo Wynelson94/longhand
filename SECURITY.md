@@ -171,7 +171,7 @@ Every user-supplied value reaches SQLite as a bound parameter — no user input 
 `parser.py` and `codex.py` open transcript/rollout files with mode `"r"`. Longhand never writes back to `~/.claude/projects/` or `~/.codex/`. The paths Longhand does write to, beyond the SQLite and Chroma stores already named at the top of this document:
 
 - `~/.longhand/longhand.db` (SQLite) and `~/.longhand/chroma/` (ChromaDB persistent collections)
-- `config.json` in the data directory (written by `backup init`, `backup auto` and `backup disable`, and by `restore` when the data directory has none), and `~/.longhand/config.json` (written by `longhand config --set` — that one path even with `LONGHAND_DATA_DIR`/`--data-dir` set to something else, [#96](https://github.com/Wynelson94/longhand/issues/96))
+- `config.json` in the selected data directory (written by `longhand config --set`, `backup init`, `backup auto` and `backup disable`, and by `restore` when the data directory has none). The default is `~/.longhand/config.json`.
 - `~/.longhand/update-check.json` (the version-check cache; refreshed roughly once a day per most commands, forced on every `doctor`/`setup` run — see the network bullet above)
 - `~/.longhand/.ingest.lock` (held for the duration of an ingest/analyze/vacuum/reattribute run)
 - `~/.longhand/cache/jsonl_project_map.json` (drift-detection cache)
@@ -188,7 +188,7 @@ Every user-supplied value reaches SQLite as a bound parameter — no user input 
 - `~/Library/Application Support/Claude/claude_desktop_config.json` and its `.longhand-backup` (only when you run `longhand mcp install`/`mcp uninstall`, or `setup` without `--skip-mcp`)
 - `~/.claude/settings.json` (when you run `longhand hook install` or `prompt-hook install` directly; `setup` always writes the SessionEnd/Stop hooks in step 2 — there's no flag to skip those — and writes the prompt hook too unless you pass `--skip-prompt-hook`; the corresponding `uninstall` commands write it as well) and `~/.claude/settings.json.longhand-backup` (created automatically before any `settings.json` modification)
 - `~/.cache/chroma/onnx_models/` — chromadb's own cache directory for the downloaded embedding model, outside `~/.longhand/` entirely
-- `longhand-demo-<timestamp>/` under the OS temp directory (`tempfile.gettempdir()` — `/tmp/` on Linux, typically `/var/folders/…/T/` on macOS, not literally `/tmp/`) — the sandboxed store `longhand demo` creates and (by default) cleans up; `--keep` leaves it on disk
+- `longhand-demo-<timestamp>-<suffix>/` under the OS temp directory (`tempfile.gettempdir()` — `/tmp/` on Linux, typically `/var/folders/…/T/` on macOS, not literally `/tmp/`) — the sandboxed store `longhand demo` creates and (by default) cleans up; `--keep` leaves it on disk
 
 ## Reporting Issues
 

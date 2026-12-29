@@ -302,7 +302,7 @@ def demo(
 ):
     """Try Longhand on a fake 3-session corpus without touching your real history.
 
-    Creates a sandboxed Longhand store under /tmp/longhand-demo-<timestamp>/,
+    Creates a sandboxed Longhand store in the system temporary directory,
     seeds it with 3 fictional Claude Code sessions covering a Stripe webhook
     bug + auth migration + downstream 401 fix, then runs through `recall` and
     `recall_project_status` so you can see what the output looks like before
@@ -1627,7 +1627,7 @@ def config(
 ):
     """View or edit Longhand configuration.
 
-    Config lives at ~/.longhand/config.json. Supported keys:
+    Config lives in the selected data directory (default ~/.longhand/config.json). Supported keys:
     - hook.min_relevance: minimum score to inject context (default 2.5, higher = less noise)
     - hook.max_inject_chars: max characters injected per prompt (default 2000)
     - hook.max_episodes: max episodes to consider (default 2)
@@ -1639,7 +1639,10 @@ def config(
     """
     import json as _json
 
-    config_path = Path.home() / ".longhand" / "config.json"
+    from longhand.storage.store import resolve_data_dir
+
+    config_dir = resolve_data_dir(data_dir)
+    config_path = config_dir / "config.json"
 
     if set_key:
         # Parse key=value
@@ -1668,7 +1671,7 @@ def config(
         current: dict = {}
         if config_path.exists():
             try:
-                current = _json.loads(config_path.read_text())
+                current = _json.loads(config_path.read_text(encoding="utf-8"))
             except Exception:
                 current = {}
 
@@ -1688,14 +1691,14 @@ def config(
                 current[namespace][key] = value_str
 
         config_path.parent.mkdir(parents=True, exist_ok=True)
-        config_path.write_text(_json.dumps(current, indent=2) + "\n")
+        config_path.write_text(_json.dumps(current, indent=2) + "\n", encoding="utf-8")
         console.print(f"[green]Set {key_path} = {current[namespace][key]}[/green]")
         return
 
     # Show current config
     from longhand.setup_commands import _load_hook_config
 
-    hook = _load_hook_config()
+    hook = _load_hook_config(config_dir)
 
     table = Table(title="Longhand Hook Config", show_lines=False)
     table.add_column("Key", style="cyan")
@@ -1716,15 +1719,14 @@ def config(
 
     table.add_row(
         "redact.enabled",
-        str(redaction_enabled()),
+        str(redaction_enabled(config_dir)),
         "Mask secret-shaped strings (API keys, tokens) at ingest",
     )
 
     from longhand.backup.gitrepo import redact_remote
     from longhand.backup.service import BackupConfig
-    from longhand.storage.store import resolve_data_dir
 
-    backup_cfg = BackupConfig.load(resolve_data_dir(data_dir))
+    backup_cfg = BackupConfig.load(config_dir)
     table.add_row(
         "backup.enabled", str(backup_cfg.enabled), "Git-backed backup of the archive (opt-in)"
     )
@@ -2087,7 +2089,7 @@ def export(
         md = _episode_to_markdown(store, ep)
 
         if output:
-            Path(output).write_text(md)
+            Path(output).write_text(md, encoding="utf-8")
             console.print(f"[green]✓[/green] Exported to {output}")
         else:
             console.print(Markdown(md))
@@ -2108,7 +2110,7 @@ def export(
     md = _session_to_markdown(store, full_id)
 
     if output:
-        Path(output).write_text(md)
+        Path(output).write_text(md, encoding="utf-8")
         console.print(f"[green]✓[/green] Exported to {output}")
     else:
         console.print(Markdown(md))
