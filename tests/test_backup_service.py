@@ -437,10 +437,10 @@ def test_backup_status_line_variants(tmp_path: Path) -> None:
     assert backup_status_line(data_dir) == "on · last push just now"
 
     BackupState(last_run_at=now, last_push_at=None, last_error="push failed").save(data_dir)
-    assert backup_status_line(data_dir) == "on · last run FAILED just now"
+    assert backup_status_line(data_dir) == "on · last run FAILED just now: push failed"
 
     BackupState(last_run_at=now, last_push_at=older, last_error="push failed").save(data_dir)
-    assert backup_status_line(data_dir) == "on · last run FAILED just now"
+    assert backup_status_line(data_dir) == "on · last run FAILED just now: push failed"
 
     BackupConfig(enabled=True, remote="/r.git", auto=True).save(data_dir)
     BackupState(last_run_at=now, last_push_at=older).save(data_dir)
@@ -695,7 +695,10 @@ def test_run_backup_records_a_failing_session_and_continues(
     state = BackupState.load(env.data_dir)
     assert state.last_error is not None and "s-one" in state.last_error
     assert "s-one" not in state.sessions
-    assert backup_status_line(env.data_dir) == "on · last run FAILED just now"
+    assert (
+        backup_status_line(env.data_dir)
+        == "on · last run FAILED just now: s-one: OSError: disk says no"
+    )
 
     monkeypatch.setattr(service, "export_session", real_export)
     again = run_backup(env.sqlite, env.data_dir)
@@ -718,7 +721,10 @@ def test_run_backup_records_an_unexpected_exception_in_the_state(
 
     state = BackupState.load(env.data_dir)
     assert state.last_error is not None and "manifest exploded" in state.last_error
-    assert backup_status_line(env.data_dir) == "on · last run FAILED just now"
+    assert (
+        backup_status_line(env.data_dir)
+        == "on · last run FAILED just now: RuntimeError: manifest exploded"
+    )
 
 
 def test_run_backup_cleans_sidecars_before_committing_leftovers(env: Any) -> None:
@@ -753,3 +759,98 @@ def test_run_backup_breaks_a_stale_lock(env: Any) -> None:
 
     assert report.added == 1
     assert not (env.data_dir / "backup.lock").exists()
+
+
+# ─── A refused clone is visible (#134) ────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("damage", "reason"),
+    [
+        ("missing", "no backup repository at"),
+        ("re-pointed", "points at"),
+        ("foreign", "is not a Longhand backup repository"),
+    ],
+)
+def test_auto_backup_records_a_refused_clone_until_a_run_succeeds(
+    env: Any, damage: str, reason: str
+) -> None:
+    BackupConfig(enabled=True, remote=str(env.bare), path=str(env.repo.path), auto=True).save(
+        env.data_dir
+    )
+    _ingest(env.store, _session_file(env.tmp, "s-one", "one"))
+    aside = env.tmp / "aside"
+    if damage == "re-pointed":
+        env.repo.run("remote", "set-url", "origin", "/somewhere/else.git")
+    else:
+        env.repo.path.rename(aside)
+        if damage == "foreign":
+            foreign = GitRepo.init(env.repo.path, str(env.bare))
+            (foreign.path / "notes.txt").write_text("not a backup")
+            foreign.add_all()
+            foreign.commit("unrelated")
+
+    assert maybe_auto_backup(env.sqlite, env.data_dir) is None
+
+    line = backup_status_line(env.data_dir)
+    assert line.startswith("auto · last run FAILED just now: ") and reason in line
+    assert not (env.data_dir / "backup.lock").exists()
+
+    if damage == "re-pointed":
+        env.repo.run("remote", "set-url", "origin", str(env.bare))
+    else:
+        if damage == "foreign":
+            env.repo.path.rename(env.tmp / "foreign")
+        aside.rename(env.repo.path)
+    assert maybe_auto_backup(env.sqlite, env.data_dir) is not None
+    assert backup_status_line(env.data_dir) == "auto · last push just now"
+
+
+def test_a_refused_dry_run_or_busy_lock_records_nothing(env: Any) -> None:
+    env.repo.run("remote", "set-url", "origin", "/somewhere/else.git")
+    with pytest.raises(BackupDisabledError):
+        run_backup(env.sqlite, env.data_dir, dry_run=True)
+    (env.data_dir / "backup.lock").write_text(f"{os.getpid()}\n")
+    with pytest.raises(BackupDisabledError):
+        run_backup(env.sqlite, env.data_dir)
+    assert BackupState.load(env.data_dir).last_error is None
+
+
+# ─── Line endings (#122) ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("setting", ["autocrlf", "attributes"])
+def test_a_clone_keeps_line_endings_under_a_converting_git_config(
+    env: Any, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    _ingest(env.store, _session_file(env.tmp, "s-one", "one"))
+    run_backup(env.sqlite, env.data_dir)
+    config = env.tmp / "converting-gitconfig"
+    if setting == "autocrlf":
+        config.write_text("[core]\n\tautocrlf = true\n")
+    else:
+        attributes = env.tmp / "global-attributes"
+        attributes.write_text("* text=auto\n")
+        config.write_text(f"[core]\n\teol = crlf\n\tattributesFile = {attributes.as_posix()}\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+
+    clone = GitRepo.clone(str(env.bare), env.tmp / "second")
+
+    assert (clone.path / ".gitattributes").read_bytes() == b"* -text\n"
+    transcripts = list(clone.path.rglob("transcript.jsonl"))
+    assert transcripts and all(b"\r" not in t.read_bytes() for t in transcripts)
+    assert not clone.has_changes()
+
+    # A plain `git clone`, without Longhand's own settings, is covered by the committed file.
+    if setting == "attributes":
+        plain = env.tmp / "plain"
+        env.repo.run("clone", "-q", "--", str(env.bare), str(plain))
+        assert all(b"\r" not in t.read_bytes() for t in plain.rglob("transcript.jsonl"))
+
+
+def test_configure_keeps_the_rules_a_clone_already_had(env: Any) -> None:
+    attributes = env.repo.path / ".git" / "info" / "attributes"
+    attributes.write_text("*.md text")
+    env.repo.configure()
+    env.repo.configure()
+    assert attributes.read_text().splitlines() == ["*.md text", "* -text"]
