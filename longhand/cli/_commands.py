@@ -85,17 +85,19 @@ app = typer.Typer(
     add_completion=False,
 )
 
-# Hook/plumbing entry points where the update check must never run: hooks fire
-# on every Claude Code turn and the MCP server is a long-lived subprocess —
-# neither may gain network calls, extra output, or startup latency. Every
-# hidden command belongs here (enforced by test_update_check.py).
+# Typer reports the top-level group ("mcp" for "mcp serve"). Keep hidden
+# commands and MCP servers free of update traffic, and the demo sandboxed.
+# Detached workers opt out in _spawn_detached so manual ingest still checks.
 _UPDATE_CHECK_EXCLUDED = {
     "__prompt-hook-run",
     "backfill-episodes",
     "context",
+    "demo",
     "ingest-live",
     "ingest-session",
+    "mcp",
     "mcp-server",
+    "shared-mcp",
 }
 
 

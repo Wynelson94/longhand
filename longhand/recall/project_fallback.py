@@ -185,7 +185,12 @@ def _spawn_detached(
                 # it dies instantly and the background work never runs.
                 [sys.executable, "-m", "longhand", *argv],
                 cwd=str(data_dir),
-                env={**os.environ, "LONGHAND_DATA_DIR": str(data_dir)},
+                env={
+                    **os.environ,
+                    "LONGHAND_DATA_DIR": str(data_dir),
+                    # Recall can start ingest from a hook or MCP server.
+                    "LONGHAND_NO_UPDATE_CHECK": "1",
+                },
                 stdin=subprocess.DEVNULL,
                 stdout=log_fh,
                 stderr=subprocess.STDOUT,

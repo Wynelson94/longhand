@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/longhand?label=PyPI&color=blue)](https://pypi.org/project/longhand/)
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-842%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-848%20passing-brightgreen)
 ![Local](https://img.shields.io/badge/100%25-local-informational)
 [![SafeSkill 93/100](https://img.shields.io/badge/SafeSkill-93%2F100_Verified%20Safe-brightgreen)](https://safeskill.dev/scan/wynelson94-longhand)
 
@@ -95,7 +95,7 @@ longhand analyze --all           # fill in episodes + segments + project/session
 
 `search`, timelines, file history, and commit lookup all work immediately after `--skip-analysis` — every event is embedded regardless of this flag. `recall`'s episode/segment narrative and `recall_project_status` need the `analyze --all` pass to have data to draw on. Typical throughput on an M-class Mac is ~1–2 sessions/sec for full analysis.
 
-> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 842 tests in the suite.*
+> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 848 tests in the suite.*
 
 **Full docs:** [Longhand Wiki](https://github.com/Wynelson94/longhand/wiki) — getting started, CLI reference, MCP tools reference, architecture, and troubleshooting.
 
@@ -221,9 +221,11 @@ Everything in Longhand's analysis is rules-based. Regex error detection. Hash-ba
 
 Your Claude Code history is yours. It goes into a SQLite file and a ChromaDB directory in `~/.longhand/`. No telemetry. No sync. No account. If your laptop is offline, Longhand works. If Anthropic goes down, Longhand works. If you delete the directory, it's gone.
 
-One boring exception, disclosed in full: the interactive CLI checks pypi.org for a newer Longhand version. Most commands respect a 24-hour cache and print any hint only after their own output, so nothing you're waiting on is delayed. `doctor` (and `setup`, which runs it) is the exception — it forces a fresh, synchronous fetch every time, with a 2-second timeout, before it prints its table. The request carries nothing but itself — no telemetry, no identifiers, nothing about your corpus. It's excluded from Claude Code's hooks and from the `mcp-server` entry point `mcp install` actually configures for Claude Desktop, but not yet from `longhand shared-mcp`, `mcp serve`, or `demo` — those currently run the same check at exit like any other command ([#101](https://github.com/Wynelson94/longhand/issues/101)). `LONGHAND_NO_UPDATE_CHECK=1` turns all of it off. "Zero API calls" means what it always meant: no LLM or cloud service ever touches your data.
+The interactive CLI checks pypi.org for new Longhand versions. Most commands use a 24-hour cache and check after printing their output. `doctor` and `setup` check before printing the diagnostics table, with a two-second timeout. The request contains no identifiers or session data. Set `LONGHAND_NO_UPDATE_CHECK=1` to disable version checks.
 
-The second exception is one you turn on yourself. `longhand backup` writes the verbatim record of every session into a git repository you own and pushes it there, so a crashed or replaced computer does not take the history with it. It is off until `longhand backup init` has shown you exactly what would leave the machine — session count, upload size, that the content is verbatim transcripts including thinking and tool output, that nothing is encrypted, which secret-shaped strings are masked in the copy — and you have typed `yes`. A GitHub repository that `gh` reports as public or internal is refused; when `gh` can't check, `backup init` asks you to type `private` instead (`--yes` skips that prompt too). Secret-shaped strings are masked in the uploaded copy only; the local store is never changed. `longhand backup disable` turns it off. [docs/backup.md](https://github.com/Wynelson94/longhand/blob/main/docs/backup.md) has the whole contract.
+Claude Code hooks, MCP servers, and `demo` skip the version check. So do detached workers, including the background ingest that recall can start when no project matches. Running `longhand ingest` yourself still uses the normal CLI update policy.
+
+The optional `longhand backup` command writes the verbatim record of every session into a git repository you own and pushes it there, so a crashed or replaced computer does not take the history with it. It is off until `longhand backup init` has shown you exactly what would leave the machine — session count, upload size, that the content is verbatim transcripts including thinking and tool output, that nothing is encrypted, which secret-shaped strings are masked in the copy — and you have typed `yes`. A GitHub repository that `gh` reports as public or internal is refused; when `gh` can't check, `backup init` asks you to type `private` instead (`--yes` skips that prompt too). Secret-shaped strings are masked in the uploaded copy only; the local store is never changed. `longhand backup disable` turns it off. [docs/backup.md](https://github.com/Wynelson94/longhand/blob/main/docs/backup.md) has the whole contract.
 
 ---
 
@@ -510,7 +512,7 @@ longhand/
 ├── codex.py            — Codex rollout capture + 30-minute-quiet finalizer, shared archive
 ├── replay.py           — deterministic file state reconstruction
 ├── redaction.py        — opt-in secret-shaped-string masking
-├── update_check.py     — best-effort pypi.org freshness check (most commands; the hooks and the hidden `mcp-server` are excluded)
+├── update_check.py     — PyPI version check for interactive CLI commands
 ├── types.py            — Pydantic models
 ├── storage/
 │   ├── migrations.py      — version-aware schema evolution
@@ -604,7 +606,7 @@ Longhand is flat-cost: the cap is per-call, not per-corpus. Recalling across 10 
 
 ---
 
-842 tests in the suite, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions on the main store-open path (several early-write paths don't yet apply that mode — [#99](https://github.com/Wynelson94/longhand/issues/99)); all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
+848 tests in the suite, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions on the main store-open path (several early-write paths don't yet apply that mode — [#99](https://github.com/Wynelson94/longhand/issues/99)); all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
 
 ---
 
