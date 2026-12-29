@@ -67,12 +67,16 @@ def test_validate_remote_rejects(bad: str) -> None:
         "ssh://git@host/r",
         "git@github.com:o/r.git",
         "file:///tmp/r.git",
-        "/tmp/r.git",
-        "/Volumes/My Drive/longhand.git",
     ],
 )
 def test_validate_remote_accepts(good: str) -> None:
     assert validate_remote(good) == good
+
+
+@pytest.mark.parametrize("relative", ["r.git", "My Drive/longhand.git"])
+def test_validate_remote_accepts_local_path(tmp_path: Path, relative: str) -> None:
+    remote = str(tmp_path / relative)
+    assert validate_remote(remote) == remote
 
 
 def test_validate_remote_strips_surrounding_whitespace() -> None:

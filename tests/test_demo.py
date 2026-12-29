@@ -118,10 +118,18 @@ def test_recall_finds_seeded_stripe_bug(tmp_path):
 
 def test_run_demo_cleans_up_by_default(tmp_path, monkeypatch):
     """run_demo() without keep=True removes its sandbox dir."""
+    from chromadb.api.client import Client
+
+    # A deleted directory can still have open files on Unix. Check the
+    # per-path client cache as well, without disturbing other stores.
+    other = LonghandStore(tmp_path / "unrelated")
+    before = dict(Client._identifier_to_system)
     # Force the tempdir to a known location so we can verify cleanup
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
     result = run_demo(keep=False)
     assert result is None, "no path returned when keep=False"
+    assert Client._identifier_to_system == before
+    assert other.vectors.count() == 0
     # The demo dir name follows the pattern longhand-demo-<timestamp>;
     # after cleanup nothing matching that pattern should remain in tmp_path
     leftover = [p for p in tmp_path.iterdir() if p.name.startswith("longhand-demo-")]

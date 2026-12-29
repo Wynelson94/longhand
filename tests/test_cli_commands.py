@@ -126,6 +126,26 @@ def test_cli_hook_install_idempotent(runner: CliRunner, isolated_home: Path):
     )
 
 
+def test_windows_hook_round_trip(runner, isolated_home, monkeypatch):
+    exe = r"C:\Program Files\Python\Scripts\longhand.EXE"
+    monkeypatch.setattr("longhand.setup_commands.shutil.which", lambda name: exe)
+    path = isolated_home / ".claude" / "settings.json"
+    path.parent.mkdir()
+    other = {"type": "command", "command": "other-longhand.exe ingest-session"}
+    path.write_text(json.dumps({"hooks": {"SessionEnd": [other]}}))
+    for _ in range(2):
+        result = runner.invoke(app, ["hook", "install"])
+        assert result.exit_code == 0, result.output
+    installed = json.loads(path.read_text())["hooks"]
+    assert len(installed["SessionEnd"]) == 2
+    assert len(installed["Stop"]) == 1
+    command = installed["SessionEnd"][1]["hooks"][0]["command"]
+    assert command in (f'"{exe}" ingest-session', f"'{exe}' ingest-session")
+    result = runner.invoke(app, ["hook", "uninstall"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(path.read_text())["hooks"] == {"SessionEnd": [other]}
+
+
 def test_cli_hook_install_then_uninstall(runner: CliRunner, isolated_home: Path):
     """Uninstall must remove the hook added by install."""
     (isolated_home / ".claude").mkdir()

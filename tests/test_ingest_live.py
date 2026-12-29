@@ -156,28 +156,25 @@ def test_ingest_live_appends_only_new_events(tmp_path: Path) -> None:
     assert n_after > n_first
 
 
-def test_ingest_live_partial_trailing_line_held_back(tmp_path: Path) -> None:
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_ingest_live_partial_trailing_line_held_back(tmp_path: Path, newline: bytes) -> None:
     """A trailing line missing its newline is treated as in-flight and re-read later."""
     transcript = tmp_path / "session.jsonl"
     entries = _make_turn("1", None, "2026-04-28T10:00:00.000Z")
 
-    # Write all but the last entry's newline so the last line is "partial."
-    with transcript.open("w") as f:
-        f.write(_line(entries[0]))
-        f.write(json.dumps(entries[1]))  # NO trailing \n
+    first_line = json.dumps(entries[0]).encode("utf-8") + newline
+    transcript.write_bytes(first_line + json.dumps(entries[1]).encode("utf-8"))
 
     data_dir = tmp_path / "longhand"
     summary1 = ingest_live_tail(str(transcript), data_dir=str(data_dir))
 
-    # Offset must NOT have advanced past the first line's newline by more than its length.
-    first_size = len(_line(entries[0]))
-    assert summary1["advanced_to"] == first_size
+    assert summary1["advanced_to"] == len(first_line)
     # The first complete line should have produced at least one event.
     assert summary1["events"] >= 1
 
     # Now finalize the second line by appending the missing newline.
-    with transcript.open("a") as f:
-        f.write("\n")
+    with transcript.open("ab") as f:
+        f.write(newline)
 
     summary2 = ingest_live_tail(str(transcript), data_dir=str(data_dir))
     assert summary2["events"] >= 1
@@ -213,29 +210,9 @@ def test_ingest_live_skips_episode_and_segment_extraction(tmp_path: Path) -> Non
 
 def test_ingest_live_non_blocking_on_lock_contention(tmp_path: Path) -> None:
     """If the ingest lock is held by another alive PID, live ingest exits silently."""
-    import time
-
-    transcript = tmp_path / "session.jsonl"
-    with transcript.open("w") as f:
-        for entry in _make_turn("1", None, "2026-04-28T10:00:00.000Z"):
-            f.write(_line(entry))
-
-    data_dir = tmp_path / "longhand"
-    LonghandStore(data_dir=data_dir)
-
-    # Spawn a real process so its PID answers alive to os.kill(pid, 0).
-    proc = subprocess.Popen(["/bin/sleep", "5"])
-    try:
-        # Give the kernel a beat to register the PID.
-        time.sleep(0.05)
-        lock = data_dir / ".ingest.lock"
-        lock.write_text(str(proc.pid))
-
-        summary = ingest_live_tail(str(transcript), data_dir=str(data_dir))
-        assert summary["skipped"] == "locked", summary
-    finally:
-        proc.kill()
-        proc.wait()
+    transcript, data_dir = _locked_store(tmp_path, os.getppid())
+    summary = ingest_live_tail(str(transcript), data_dir=str(data_dir))
+    assert summary["skipped"] == "locked", summary
 
 
 def test_plans_index_view_lists_plan_writes(tmp_path: Path) -> None:

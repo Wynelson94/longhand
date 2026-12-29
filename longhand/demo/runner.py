@@ -2,7 +2,7 @@
 then run a guided walkthrough of recall / project-status.
 
 The demo never touches the user's real ~/.longhand or ~/.claude.
-Everything happens under /tmp/longhand-demo-<timestamp>/.
+Each demo has a unique directory under the system temporary directory.
 """
 
 from __future__ import annotations
@@ -83,14 +83,32 @@ def run_demo(*, keep: bool = False) -> Path | None:
     Returns:
         The path to the demo dir if `keep=True`, otherwise None.
     """
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    # Each run owns its directory, even if two start in the same second.
+    demo_root = Path(tempfile.mkdtemp(prefix=f"longhand-demo-{timestamp}-"))
+    try:
+        _walkthrough(demo_root)
+    finally:
+        if not keep:
+            shutil.rmtree(demo_root)
+            console.print("[dim]Cleaned up demo sandbox.[/dim]")
+
+    if keep:
+        console.print(f"[yellow]--keep[/yellow]: corpus preserved at [cyan]{demo_root}[/cyan]")
+        console.print(
+            f"  Explore with: [bold]LONGHAND_DATA_DIR={demo_root / 'store'} longhand sessions[/bold]"
+        )
+        return demo_root
+    return None
+
+
+def _walkthrough(demo_root: Path) -> None:
     # Demo anchor date — events in the corpus are dated 2026-05-15..17, so
     # recall's time parsing sees them as "today / yesterday / 2 days ago"
     # relative to this date instead of the actual now (which could be months
     # in the future from the corpus).
     demo_now = datetime(2026, 5, 17, 14, 0, 0, tzinfo=timezone.utc)
 
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    demo_root = Path(tempfile.gettempdir()) / f"longhand-demo-{timestamp}"
     store_dir = demo_root / "store"
     jsonl_dir = demo_root / "jsonl"
     project_dir = demo_root / "demo-shop"
@@ -111,6 +129,21 @@ def run_demo(*, keep: bool = False) -> Path | None:
 
     # 1. Seed
     store = LonghandStore(data_dir=store_dir)
+    try:
+        _present(store, jsonl_dir, project_dir, demo_now)
+    finally:
+        # Chroma 0.x caches a System per persistent path and has no client
+        # close(). Release only this private demo's SQLite and index handles
+        # before removing its files on Windows. Other stores must stay live.
+        from chromadb.api.client import Client
+
+        client = store.vectors.client
+        if isinstance(client, Client):
+            client._system.stop()
+            client._identifier_to_system.pop(client._identifier, None)
+
+
+def _present(store: LonghandStore, jsonl_dir: Path, project_dir: Path, demo_now: datetime) -> None:
     console.print("[bold]Seeding 3 fake Claude Code sessions into a temp store...[/bold]")
     n_events = _seed_corpus(store, jsonl_dir, project_dir)
     console.print(
@@ -168,15 +201,3 @@ def run_demo(*, keep: bool = False) -> Path | None:
     console.print("Once you've worked a bit, try:")
     console.print('  [bold]longhand recall "that bug from last week"[/bold]')
     console.print()
-
-    # 6. Cleanup
-    if keep:
-        console.print(f"[yellow]--keep[/yellow]: corpus preserved at [cyan]{demo_root}[/cyan]")
-        console.print(
-            f"  Explore with: [bold]LONGHAND_DATA_DIR={store_dir} longhand sessions[/bold]"
-        )
-        return demo_root
-    else:
-        shutil.rmtree(demo_root, ignore_errors=True)
-        console.print("[dim]Cleaned up demo sandbox.[/dim]")
-        return None

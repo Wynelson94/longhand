@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from longhand.parser import JSONLParser, discover_sessions
 from longhand.types import EventType, FileOperation
 
@@ -327,7 +329,8 @@ def test_non_dict_json_lines_are_skipped(tmp_path):
     assert events[0].event_type == EventType.USER_MESSAGE
 
 
-def test_tail_parse_skips_non_dict_json_lines(tmp_path):
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_tail_parse_skips_non_dict_json_lines(tmp_path, newline):
     """The live-ingest tail path needs the same non-dict guard as the full parse."""
     path = tmp_path / "mixed_tail.jsonl"
     valid_entry = {
@@ -338,13 +341,13 @@ def test_tail_parse_skips_non_dict_json_lines(tmp_path):
         "cwd": "/tmp/x",
         "message": {"role": "user", "content": "tail hello"},
     }
-    content = "[1, 2, 3]\n" + json.dumps(valid_entry) + "\n"
-    path.write_text(content)
+    content = ("[1, 2, 3]" + newline + json.dumps(valid_entry) + newline).encode("utf-8")
+    path.write_bytes(content)
 
     parser = JSONLParser(path)
     events, safe_offset = parser.parse_tail_from_offset(0)
     assert len(events) == 1
-    assert safe_offset == len(content.encode("utf-8"))
+    assert safe_offset == len(content)
 
 
 def test_is_subagent_transcript_cross_platform():

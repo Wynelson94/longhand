@@ -9,7 +9,10 @@ for diagnostics.
 from __future__ import annotations
 
 import json
+import re
+import shlex
 import shutil
+import subprocess
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -79,6 +82,26 @@ def _wrap_hook_command(command: str, matcher: str = "") -> dict:
     }
 
 
+def _hook_executable() -> str:
+    path = shutil.which("longhand")
+    argv = [path] if path else [sys.executable, "-m", "longhand"]
+    return subprocess.list2cmdline(argv) if sys.platform == "win32" else shlex.join(argv)
+
+
+def _matches_hook(command: str, needle: str) -> bool:
+    # Accept both installed executables and the python -m longhand fallback.
+    # Match a whole basename so other-longhand.exe is never ours to remove.
+    if needle.startswith("longhand "):
+        action = re.escape(needle.removeprefix("longhand "))
+        return bool(
+            re.search(
+                rf"""(?:^|[/\\\s'"])(?i:longhand(?:\.exe)?)['"]?\s+{action}(?=\s|$)""",
+                command,
+            )
+        )
+    return needle in command
+
+
 def _entry_contains_command(entry: dict, needle: str) -> bool:
     """Check if a hook entry (in either flat or wrapped format) contains a command substring."""
     if not isinstance(entry, dict):
@@ -87,10 +110,10 @@ def _entry_contains_command(entry: dict, needle: str) -> bool:
     inner = entry.get("hooks")
     if isinstance(inner, list):
         for h in inner:
-            if isinstance(h, dict) and needle in (h.get("command") or ""):
+            if isinstance(h, dict) and _matches_hook(h.get("command") or "", needle):
                 return True
     # Flat (legacy) format
-    if needle in (entry.get("command") or ""):
+    if _matches_hook(entry.get("command") or "", needle):
         return True
     return False
 
@@ -104,10 +127,10 @@ def _hook_command_is_stale(entry: dict) -> bool:
     if isinstance(inner, list):
         for h in inner:
             cmd = (h.get("command") if isinstance(h, dict) else "") or ""
-            if "longhand ingest-session" in cmd and "$CLAUDE_TRANSCRIPT_PATH" in cmd:
+            if _matches_hook(cmd, "longhand ingest-session") and "$CLAUDE_TRANSCRIPT_PATH" in cmd:
                 return True
     cmd = entry.get("command") or ""
-    if "longhand ingest-session" in cmd and "$CLAUDE_TRANSCRIPT_PATH" in cmd:
+    if _matches_hook(cmd, "longhand ingest-session") and "$CLAUDE_TRANSCRIPT_PATH" in cmd:
         return True
     return False
 
@@ -122,7 +145,7 @@ def hook_install() -> None:
     settings = _load_json(CLAUDE_SETTINGS_PATH)
     backup = _backup(CLAUDE_SETTINGS_PATH)
 
-    longhand_bin = shutil.which("longhand") or f"{sys.executable} -m longhand"
+    longhand_bin = _hook_executable()
     # Bare commands — both read `transcript_path` from stdin JSON.
     session_end_cmd = f"{longhand_bin} ingest-session"
     stop_cmd = f"{longhand_bin} ingest-live"
@@ -200,7 +223,7 @@ def prompt_hook_install() -> None:
     settings = _load_json(CLAUDE_SETTINGS_PATH)
     backup = _backup(CLAUDE_SETTINGS_PATH)
 
-    longhand_bin = shutil.which("longhand") or f"{sys.executable} -m longhand"
+    longhand_bin = _hook_executable()
     command = f"{longhand_bin} __prompt-hook-run"
 
     hooks = settings.setdefault("hooks", {})
@@ -265,17 +288,17 @@ _DEFAULT_HOOK_CONFIG = {
 }
 
 
-def _load_hook_config() -> dict:
-    """Load hook configuration from ~/.longhand/config.json, falling back to defaults."""
+def _load_hook_config(data_dir: Path | None = None) -> dict:
+    """Load hook configuration from the selected store, falling back to defaults."""
     import json as _json
 
     from longhand.storage.store import resolve_data_dir
 
-    config_path = resolve_data_dir() / "config.json"
+    config_path = resolve_data_dir(data_dir) / "config.json"
     config = dict(_DEFAULT_HOOK_CONFIG)
     try:
         if config_path.exists():
-            user = _json.loads(config_path.read_text())
+            user = _json.loads(config_path.read_text(encoding="utf-8"))
             if isinstance(user, dict) and "hook" in user:
                 for k, v in user["hook"].items():
                     if k in config:

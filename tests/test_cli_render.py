@@ -157,21 +157,41 @@ def test_export_session_writes_markdown_file(runner: CliRunner, seeded, tmp_path
     assert result.exit_code == 0, result.stdout
     assert "Exported to" in plain(result.stdout)
     assert out_file.exists()
-    assert out_file.read_text().strip(), "exported markdown should not be empty"
+    assert "🔧 Write" in out_file.read_text(encoding="utf-8")
 
 
-# ─── config (HOME-scoped, no data_dir) ───────────────────────────────────────
+# ─── config ───────────────────────────────────────────────────────────────────
+
+
+def test_config_explicit_dir_wins_for_all_namespaces(runner, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(tmp_path / "env"))
+    target = tmp_path / "selected"
+    args = ["config", "--data-dir", str(target)]
+    for setting in ("hook.min_relevance=8.5", "redact.enabled=true", "backup.auto=true"):
+        result = runner.invoke(app, [*args, "--set", setting])
+        assert result.exit_code == 0, result.output
+    assert not (tmp_path / ".longhand" / "config.json").exists()
+    assert not (tmp_path / "env" / "config.json").exists()
+    shown = runner.invoke(app, args)
+    assert shown.exit_code == 0, shown.output
+    for key, value in (
+        ("hook.min_relevance", "8.5"),
+        ("redact.enabled", "True"),
+        ("backup.auto", "True"),
+    ):
+        assert any(key in line and value in line for line in plain(shown.stdout).splitlines())
 
 
 def test_config_set_then_show(runner: CliRunner, tmp_path: Path, monkeypatch):
-    # config reads/writes ~/.longhand/config.json — isolate HOME.
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(tmp_path / "relocated"))
 
     set_result = runner.invoke(app, ["config", "--set", "hook.min_relevance=3.5"])
     assert set_result.exit_code == 0, set_result.stdout
     assert "Set hook.min_relevance" in plain(set_result.stdout)
 
-    cfg = json.loads((tmp_path / ".longhand" / "config.json").read_text())
+    cfg = json.loads((tmp_path / "relocated" / "config.json").read_text())
     assert cfg["hook"]["min_relevance"] == 3.5
 
     show_result = runner.invoke(app, ["config"])
@@ -180,21 +200,21 @@ def test_config_set_then_show(runner: CliRunner, tmp_path: Path, monkeypatch):
 
 
 def test_config_rejects_unknown_namespace(runner: CliRunner, tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(tmp_path / "relocated"))
     result = runner.invoke(app, ["config", "--set", "bogus.key=1"])
     assert result.exit_code == 0
     assert "Only hook.*, redact.* and backup.* keys" in plain(result.stdout)
 
 
 def test_config_accepts_redact_namespace(runner: CliRunner, tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(tmp_path / "relocated"))
     result = runner.invoke(app, ["config", "--set", "redact.enabled=true"])
     assert result.exit_code == 0
     assert "Set redact.enabled = True" in plain(result.stdout)
 
     import json as _json
 
-    saved = _json.loads((tmp_path / ".longhand" / "config.json").read_text())
+    saved = _json.loads((tmp_path / "relocated" / "config.json").read_text())
     assert saved["redact"]["enabled"] is True
 
 

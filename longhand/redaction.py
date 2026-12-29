@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 from longhand.types import Event
@@ -182,15 +183,15 @@ def redact_event(event: Event) -> int:
     return total
 
 
-def redaction_enabled() -> bool:
-    """Read redact.enabled from ~/.longhand/config.json. Default: off."""
+def redaction_enabled(data_dir: Path | None = None) -> bool:
+    """Read redact.enabled from the selected store. Default: off."""
 
     from longhand.storage.store import resolve_data_dir
 
-    config_path = resolve_data_dir() / "config.json"
+    config_path = resolve_data_dir(data_dir) / "config.json"
     try:
         if config_path.exists():
-            user = json.loads(config_path.read_text())
+            user = json.loads(config_path.read_text(encoding="utf-8"))
             if isinstance(user, dict):
                 redact_cfg = user.get("redact")
                 if isinstance(redact_cfg, dict):

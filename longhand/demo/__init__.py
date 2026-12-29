@@ -5,7 +5,7 @@ on a tiny pre-built sample corpus without touching their real
 ~/.claude session history.
 
 The demo:
-  1. Creates a temporary store at /tmp/longhand-demo-<timestamp>/
+  1. Creates a private store in the system temporary directory
   2. Generates 3 fake Claude Code sessions covering a small Stripe +
      auth-migration workflow on a fictional `demo-shop` project
   3. Ingests them into the temp store

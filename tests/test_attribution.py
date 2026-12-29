@@ -10,6 +10,7 @@ work happens in a temp dir that DOES carry a .git marker.
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 
 from longhand.parser import JSONLParser
@@ -306,7 +307,7 @@ def test_reserved_paths_go_to_unattributed_bucket(tmp_path):
     home = str(Path.home())
     claude_internal = str(Path.home() / ".claude" / "projects" / "some-slug")
     markerless_pytest_dir = str(tmp_path)  # under pytest-of-*, no markers
-    tmp_scratch = "/tmp/scratch-abc123"
+    tmp_scratch = str(Path(tempfile.gettempdir()) / "scratch-abc123")
 
     for cwd in (home, claude_internal, markerless_pytest_dir, tmp_scratch, None):
         fp = infer_project(_mini_session(cwd, tmp_path), [])

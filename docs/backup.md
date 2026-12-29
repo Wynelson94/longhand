@@ -213,10 +213,9 @@ restore (an MCP `at_event_id`, say) may not resolve afterwards.
 
 The `backup` section of `config.json` holds `enabled`, `remote`, `path`,
 and `auto`. `longhand config --set backup.auto=true` sets the same key as
-`backup auto on` (which also checks that backups are enabled first) — on
-the default data directory only: `config --set` always writes
-`~/.longhand/config.json`, so with `LONGHAND_DATA_DIR` or `--data-dir` use
-`backup auto on` ([#96](https://github.com/Wynelson94/longhand/issues/96)).
+`backup auto on`, which also checks that backups are enabled first.
+Both use the selected store. An explicit `--data-dir` takes precedence over
+`LONGHAND_DATA_DIR`, which defaults to `~/.longhand` when unset.
 `remote` and `path` are written only by `init`, after its consent screen,
 and `enabled` by `init` and `backup disable`; `config --set` refuses all
 three.

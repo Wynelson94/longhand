@@ -144,7 +144,7 @@ def _enable_redaction(home: Path) -> None:
 
 
 def test_redaction_disabled_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(tmp_path / ".longhand"))
     assert redaction_enabled() is False
 
     transcript = tmp_path / "session.jsonl"
@@ -208,7 +208,8 @@ def test_redact_event_covers_tool_fields(tmp_path: Path, monkeypatch: pytest.Mon
 def test_cli_redact_scan_and_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """End-to-end: ingest with redaction OFF, scan finds the key (without
     printing it), apply masks it in SQLite and the vector index."""
-    monkeypatch.setenv("HOME", str(tmp_path))
+    data_dir = tmp_path / "store"
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(data_dir))
 
     transcript = tmp_path / "session.jsonl"
     _write_transcript(transcript, FAKE_ANTHROPIC)
@@ -216,7 +217,6 @@ def test_cli_redact_scan_and_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     events = list(parser.parse_events())
     session = parser.build_session(events)
 
-    data_dir = tmp_path / "store"
     store = LonghandStore(data_dir=data_dir)
     store.ingest_session(session, events)
 
