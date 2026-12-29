@@ -2,11 +2,9 @@
 
 Design constraints (v0.12 audit plan, "update channel"):
 
-- **Structurally excluded from hooks and the MCP server.** The only caller is
-  the CLI app callback in ``cli/_commands.py``, which skips every hidden
-  plumbing command (``ingest-session``, ``ingest-live``, ``mcp-server``,
-  ``__prompt-hook-run``, ...). Nothing in the hook or MCP code paths imports
-  this module's network functions.
+- **Excluded from hooks, MCP servers, and the demo.** The CLI skips the
+  post-command check for these entry points. Detached workers inherit an
+  explicit opt-out so a background ingest cannot refresh the cache either.
 - **The hint never touches the network.** ``hint_from_cache`` reads the cache
   file only; the network refresh happens after a command has already produced
   its output, so a slow or offline PyPI can never delay real work.
