@@ -26,12 +26,14 @@ def _day_start(dt: datetime) -> datetime:
     return dt.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
+_YESTERDAY = re.compile(r"\byesterday\b", re.IGNORECASE)
+
 # Phrase → (days_ago_start, days_ago_end) where end is more recent
 _FIXED_PHRASES: list[tuple[re.Pattern[str], tuple[int, int]]] = [
     (re.compile(r"\bright now\b|\bcurrently\b", re.IGNORECASE), (1, 0)),
     (re.compile(r"\bearlier today\b|\bthis morning\b", re.IGNORECASE), (1, 0)),
     (re.compile(r"\btoday\b", re.IGNORECASE), (1, 0)),
-    (re.compile(r"\byesterday\b", re.IGNORECASE), (2, 1)),
+    (_YESTERDAY, (2, 1)),
     (re.compile(r"\bthis week\b", re.IGNORECASE), (7, 0)),
     (re.compile(r"\blast week\b", re.IGNORECASE), (14, 7)),
     (re.compile(r"\ba couple weeks ago\b|\bcouple weeks ago\b", re.IGNORECASE), (21, 10)),
@@ -103,8 +105,15 @@ def parse_time_phrase(
         match = pattern.search(query)
         if match:
             since = _day_start(now - timedelta(days=days_start))
-            until = now - timedelta(days=days_end) if days_end > 0 else now
-            cleaned = query[: match.start()] + query[match.end() :]
+            if pattern is _YESTERDAY:
+                # All of yesterday, up to local midnight. "24 hours ago" would
+                # cut off whatever happened later in the day than it is now.
+                until = _day_start(now)
+            else:
+                until = now - timedelta(days=days_end) if days_end > 0 else now
+            # "yesterday's fix" → "fix", not "'s fix"
+            rest = re.sub(r"^['’]s\b", "", query[match.end() :])
+            cleaned = query[: match.start()] + rest
             return _utc(since), _utc(until), cleaned.strip()
 
     return None, None, query

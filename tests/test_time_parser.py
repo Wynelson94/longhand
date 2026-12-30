@@ -78,9 +78,9 @@ def test_no_time_phrase_returns_none_and_unchanged_query(query):
 def test_yesterday_exact_window():
     since, until, _ = parse_time_phrase("what about yesterday", now=NOW)
     # (days_ago_start, days_ago_end) = (2, 1): since = start of 2 days ago,
-    # until = exactly 1 day before now.
+    # until = the midnight that ended yesterday.
     assert since == _dt(2026, 5, 26)
-    assert until == _dt(2026, 5, 27, 12, 0)
+    assert until == _dt(2026, 5, 28)
 
 
 def test_today_window_runs_up_to_now():
@@ -153,7 +153,8 @@ def test_yesterday_covers_the_local_calendar_day():
 
     # (days_ago_start, days_ago_end) = (2, 1) anchored on the LOCAL day.
     assert since == datetime(2026, 7, 9, 7, 0, tzinfo=timezone.utc)
-    assert until == datetime(2026, 7, 10, 17, 30, tzinfo=MST)
+    # Ends at local midnight, so yesterday evening is included.
+    assert until == datetime(2026, 7, 11, 0, 0, tzinfo=MST)
 
 
 def test_tz_kwarg_anchors_a_naive_now():
@@ -176,4 +177,10 @@ def test_explicit_utc_now_keeps_utc_anchoring():
     """Regression: aware-UTC `now` (every existing caller) anchors in UTC."""
     since, until, _ = parse_time_phrase("yesterday", now=NOW)
     assert since == _dt(2026, 5, 26)
-    assert until == _dt(2026, 5, 27, 12, 0)
+    assert until == _dt(2026, 5, 28)
+
+
+def test_possessive_goes_with_the_time_phrase():
+    for query in ("continue yesterday's fix", "continue yesterday’s fix"):
+        _, _, cleaned = parse_time_phrase(query, now=NOW)
+        assert cleaned.split() == ["continue", "fix"]
