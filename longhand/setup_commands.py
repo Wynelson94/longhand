@@ -24,6 +24,7 @@ from rich.panel import Panel
 from rich.table import Table
 
 from longhand.parser import JSONLParser, discover_sessions
+from longhand.private_dir import make_private_dir
 from longhand.storage import LonghandStore
 from longhand.timeutil import utcnow
 
@@ -505,7 +506,7 @@ def schedule_install_reconciler() -> None:
     from longhand.storage.store import resolve_data_dir as _resolve
 
     logs_dir = _resolve() / "logs"
-    logs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_dir(logs_dir)
     log_path = logs_dir / "reconcile.log"
 
     RECONCILER_PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -634,7 +635,7 @@ def _log_hook_error(data_dir: Path, message: str) -> None:
     best-effort breadcrumbs for doctor, not another way for a hook to fail."""
     try:
         logs = data_dir / "logs"
-        logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(logs)
         now = datetime.now(timezone.utc)
         line = f"{now.isoformat(timespec='seconds')} {message}\n"
         with (logs / f"hook-errors-{now.strftime('%Y-%m-%d')}.log").open("a") as fh:

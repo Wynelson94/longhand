@@ -301,3 +301,69 @@ def test_retroactive_redact_covers_segments_and_git_commits(tmp_path: Path):
         ).fetchone()[0]
     assert FAKE_ANTHROPIC not in topic
     assert FAKE_ANTHROPIC not in msg
+
+
+def _claude_commit(message: str) -> list[dict]:
+    base = {"sessionId": "s1", "timestamp": "2026-07-01T10:00:00.000Z", "cwd": "/tmp"}
+    call = {"type": "tool_use", "id": "t1", "name": "Bash"}
+    call["input"] = {"command": f"git commit -m '{message}'"}
+    result = {"type": "tool_result", "tool_use_id": "t1"}
+    result["content"] = f"[main abc1234] {message}\n 1 file changed"
+    return [
+        {**base, "type": "assistant", "uuid": "a1", "message": {"content": [call]}},
+        {**base, "type": "user", "uuid": "u1", "message": {"content": [result]}},
+    ]
+
+
+def _codex_commit(message: str) -> list[dict]:
+    ts = "2026-07-01T10:00:00.000Z"
+    arguments = json.dumps({"cmd": f"git commit -m '{message}'"})
+    return [
+        {"timestamp": ts, "type": "session_meta", "payload": {"id": "c1", "cwd": "/tmp"}},
+        {
+            "timestamp": ts,
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "name": "exec_command",
+                "call_id": "t1",
+                "arguments": arguments,
+            },
+        },
+        {
+            "timestamp": ts,
+            "type": "response_item",
+            "payload": {
+                "type": "function_call_output",
+                "call_id": "t1",
+                "output": f"[main abc1234] {message}\n 1 file changed",
+            },
+        },
+    ]
+
+
+@pytest.mark.parametrize("shape", [_claude_commit, _codex_commit])
+def test_a_secret_in_a_commit_message_is_masked_at_ingest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape
+):
+    """#110: the message is parsed out of the output before masking runs."""
+    from longhand.storage import LonghandStore
+
+    data_dir = tmp_path / ".longhand"
+    monkeypatch.setenv("LONGHAND_DATA_DIR", str(data_dir))
+    transcript = tmp_path / "session.jsonl"
+    entries = shape(f"rotate {FAKE_AWS} today")
+    transcript.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+
+    def ingested_messages(name: str) -> list[str]:
+        parser = JSONLParser(transcript)
+        events = list(parser.parse_events())
+        store = LonghandStore(tmp_path / name)
+        store.ingest_session(parser.build_session(events), events, run_analysis=False)
+        with store.sqlite.connect() as conn:
+            return [r[0] for r in conn.execute("SELECT commit_message FROM git_operations")]
+
+    assert ingested_messages("plain") == [f"rotate {FAKE_AWS} today"]
+    _enable_redaction(tmp_path)
+    (masked,) = ingested_messages("masked")
+    assert FAKE_AWS not in masked and masked.startswith("rotate ") and "(len=" in masked

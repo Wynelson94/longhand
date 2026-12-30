@@ -157,7 +157,14 @@ def _redact_obj(obj: Any) -> tuple[Any, int]:
     return obj, 0
 
 
-_EVENT_TEXT_FIELDS = ("content", "tool_output", "error_snippet", "old_content", "new_content")
+_EVENT_TEXT_FIELDS = (
+    "content",
+    "tool_output",
+    "error_snippet",
+    "old_content",
+    "new_content",
+    "git_commit_message",
+)
 
 
 def redact_event(event: Event) -> int:

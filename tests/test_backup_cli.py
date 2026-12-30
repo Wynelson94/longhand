@@ -576,3 +576,16 @@ def test_backup_init_refuses_a_non_empty_directory(
     assert "not empty" in result.output
     assert not (data_dir / "backup" / ".git").exists()
     assert BackupConfig.load(data_dir).enabled is False
+
+
+def test_init_refuses_a_remote_with_a_token_and_never_stores_or_prints_it(
+    runner: CliRunner, data_dir: Path
+) -> None:
+    remote = f"https://x-access-token:{TOKEN}@github.com/o/r.git"
+
+    result = runner.invoke(app, ["backup", "init", "--remote", remote, "--yes"])
+
+    assert result.exit_code == 1
+    assert TOKEN not in result.output
+    assert "credential helper" in " ".join(result.output.split())
+    assert not (data_dir / "config.json").exists()

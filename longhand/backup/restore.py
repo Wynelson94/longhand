@@ -30,6 +30,7 @@ from longhand.backup.export import (
 from longhand.backup.service import CONFIG_FILENAME, CONFIG_NAMESPACE
 from longhand.backup.state import BackupState, SessionMark, session_marks
 from longhand.parser import JSONLParser
+from longhand.private_dir import make_private_dir
 
 if TYPE_CHECKING:
     from longhand.storage import LonghandStore
@@ -75,7 +76,7 @@ def materialize_transcript(session_dir: Path, meta: dict[str, Any], work_dir: Pa
         raise ValueError("session.json lists no parts")
     if len(parts) == 1:
         return _part_path(session_dir, parts[0])
-    work_dir.mkdir(parents=True, exist_ok=True)
+    make_private_dir(work_dir)
     name = session_dir_name(str(meta.get("session_id") or session_dir.name))
     target = work_dir / f"{name}.jsonl"
     with target.open("wb") as out:
@@ -116,7 +117,7 @@ def copy_config_if_absent(repo_root: Path, data_dir: Path) -> bool:
     if not isinstance(data, dict):
         return False
     data.pop(CONFIG_NAMESPACE, None)  # the old machine's clone path and switch do not carry over
-    data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_dir(data_dir)
     target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     return True
 

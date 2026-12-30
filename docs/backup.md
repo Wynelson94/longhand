@@ -225,5 +225,12 @@ three.
 Every git call is a list-form argv with `-c protocol.ext.allow=never`, and
 `--` precedes every remote or path git takes as a positional argument (a
 clone path is otherwise the value of `-C`); nothing goes through a shell.
-Credentials embedded in a URL (`https://user:token@host/…`) are masked in
-every message Longhand prints. See SECURITY.md.
+`backup init` and `restore --from` refuse a URL with a login in it
+(`https://user:token@host/…`), because it would be saved in plain text in
+`config.json` and in the clone's `.git/config`. Use git's credential helper
+(`gh auth setup-git` for GitHub) or SSH. If an older version saved one, run
+`backup init` again with the clean URL, then revoke the token. Such a URL is
+masked in every message Longhand prints. See SECURITY.md.
+
+The clone's directory is readable by you alone (0700), wherever `--path`
+puts it.

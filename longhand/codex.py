@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 
 from longhand.extractors.errors import detect_error
 from longhand.extractors.git import extract_git_signal
+from longhand.private_dir import make_private_dir
 from longhand.types import Event, EventType
 
 if TYPE_CHECKING:
@@ -367,7 +368,7 @@ class CodexArchiveStore:
         from longhand.storage.store import resolve_data_dir
 
         self.data_dir = resolve_data_dir(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(self.data_dir)
         self.sqlite = sqlite if sqlite is not None else SQLiteStore(self.data_dir / "longhand.db")
 
     def ingest_session(self, session: Session, events: list[Event]) -> None:

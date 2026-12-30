@@ -28,6 +28,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from longhand.private_dir import make_private_dir
 from longhand.version import __version__
 
 CACHE_TTL_SECONDS = 24 * 60 * 60
@@ -181,7 +182,7 @@ def _write_cache(data_dir: str | Path | None, latest: str) -> None:
     """Atomic tempfile + rename write, mirroring drift_cache. Never raises."""
     target = cache_path(data_dir)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
+        make_private_dir(target.parent)
         fd, tmp_name = tempfile.mkstemp(
             prefix=".update-check-", suffix=".json.tmp", dir=str(target.parent)
         )

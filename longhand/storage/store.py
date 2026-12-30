@@ -20,6 +20,7 @@ from longhand.analysis.session_summary_embedding import (
     build_session_metadata,
     build_session_text,
 )
+from longhand.private_dir import make_private_dir, tighten_dir
 from longhand.storage.sqlite_store import SQLiteStore
 from longhand.storage.vector_store import CHROMA_BATCH_SIZE, VectorStore
 from longhand.types import Event, Session
@@ -77,7 +78,11 @@ class LonghandStore:
 
     def __init__(self, data_dir: str | Path | None = None):
         self.data_dir = resolve_data_dir(data_dir)
-        self.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(self.data_dir)
+        if self.data_dir == DEFAULT_DATA_DIR:
+            # Older versions could create it world-readable (#99). A relocated
+            # store may be shared on purpose, so only the default is changed.
+            tighten_dir(self.data_dir)
 
         self.sqlite = SQLiteStore(self.data_dir / "longhand.db")
         self.vectors = VectorStore(self.data_dir / "chroma")

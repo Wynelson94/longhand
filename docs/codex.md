@@ -201,8 +201,7 @@ follow the Linux guidance above.
   `find_commits` and `longhand git-log`. Patches and the rest of a script stay
   recorded text — they are not translated into Claude-style file replay.
 - **Redaction and locks apply.** Opt-in secret redaction covers Codex records,
-  except commit messages parsed from `exec` commands, which only a later
-  `redact --apply` masks ([#110](https://github.com/Wynelson94/longhand/issues/110)).
+  commit messages parsed from `exec` commands included.
   Capture runs under the same ingest lock as the hooks; a Claude hook that
   fires while a capture holds the lock hands that turn to a background
   retry, which reads it as soon as the lock frees.
