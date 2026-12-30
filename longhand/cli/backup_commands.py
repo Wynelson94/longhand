@@ -305,6 +305,7 @@ def backup_init(
         )
         raise typer.Exit(1)
 
+    shown_path = escape(str(repo_path))
     try:
         if (repo_path / ".git").exists():
             repo = GitRepo(repo_path)
@@ -313,17 +314,21 @@ def backup_init(
             if current != remote:
                 repo.run("remote", "set-url", "origin", "--", remote)
                 console.print(
-                    f"[dim]Using the existing clone at {repo_path}; origin now points at the remote above[/dim]"
+                    f"[dim]Using the existing clone at {shown_path}; origin now points at the "
+                    "remote above[/dim]",
+                    soft_wrap=True,
                 )
             else:
-                console.print(f"[dim]Using the existing clone at {repo_path}[/dim]")
+                console.print(
+                    f"[dim]Using the existing clone at {shown_path}[/dim]", soft_wrap=True
+                )
         elif GitRepo.remote_has_commits(remote):
             with console.status("Cloning the remote…"):
                 repo = GitRepo.clone(remote, repo_path)
-            console.print(f"[dim]Cloned the remote into {repo_path}[/dim]")
+            console.print(f"[dim]Cloned the remote into {shown_path}[/dim]", soft_wrap=True)
         else:
             repo = GitRepo.init(repo_path, remote)
-            console.print(f"[dim]Created an empty clone at {repo_path}[/dim]")
+            console.print(f"[dim]Created an empty clone at {shown_path}[/dim]", soft_wrap=True)
     except GitError as exc:
         console.print(f"[red]✗ {escape(str(exc))}[/red]")
         raise typer.Exit(1) from None
@@ -410,8 +415,10 @@ def backup_disable(data_dir: str | None = typer.Option(None, "--data-dir")) -> N
     config.auto = False
     config.save(resolved)
     console.print(
-        f"[green]✓[/green] Backups disabled. The clone stays at {config.repo_path(resolved)}; "
-        "delete it yourself if you want it gone. The remote keeps what was pushed."
+        f"[green]✓[/green] Backups disabled. The clone stays at "
+        f"{escape(str(config.repo_path(resolved)))}; "
+        "delete it yourself if you want it gone. The remote keeps what was pushed.",
+        soft_wrap=True,
     )
 
 
@@ -468,6 +475,8 @@ def restore(
                 "Pass --from <remote url or clone path>.[/red]"
             )
             raise typer.Exit(1)
+        # A restored config.json has no backup.remote; the clone knows where it came from.
+        remote_hint = remote_hint or _origin_of(repo_root)
     else:
         candidate = Path(from_).expanduser()
         if (candidate / ".git").exists() or (candidate / "manifest.json").exists():
