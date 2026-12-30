@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/longhand?label=PyPI&color=blue)](https://pypi.org/project/longhand/)
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-881%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-899%20passing-brightgreen)
 ![Local](https://img.shields.io/badge/100%25-local-informational)
 [![SafeSkill 93/100](https://img.shields.io/badge/SafeSkill-93%2F100_Verified%20Safe-brightgreen)](https://safeskill.dev/scan/wynelson94-longhand)
 
@@ -57,7 +57,7 @@ Your database needs nothing. Migrations are automatic and a 0.11+ store opens on
 - Hooks can no longer exit nonzero — failures become breadcrumbs in `~/.longhand/logs/` and two new `doctor` rows (`Hook errors`, `Transcript format`) keep them visible.
 - "Today"/"yesterday" recall windows now follow your local calendar day instead of UTC's; rankings may shift once if you're not in UTC.
 - Windows users: this release fixes a serious bug where the ingest-lock liveness check could terminate other longhand processes.
-- New: `LONGHAND_DATA_DIR` relocates the store for the CLI, hooks, and MCP server in one move. `longhand config --set` and `--show` use the selected store, with `--data-dir` taking precedence. [`--edit` remains a no-op](https://github.com/Wynelson94/longhand/issues/96). `status --json` / `doctor --json` for scripting.
+- New: `LONGHAND_DATA_DIR` relocates the store for the CLI, hooks, and MCP server in one move. `longhand config --set` and `--show` use the selected store, with `--data-dir` taking precedence. `--edit` opens the file in your `$EDITOR`. `status --json` / `doctor --json` for scripting.
 
 **Upgrading to 0.9.0?** Live ingestion captures sessions in flight, plan history is preserved as first-class data, and an optional reconciler job keeps the index honest in the background:
 
@@ -95,7 +95,7 @@ longhand analyze --all           # fill in episodes + segments + project/session
 
 `search`, timelines, file history, and commit lookup all work immediately after `--skip-analysis` — every event is embedded regardless of this flag. `recall`'s episode/segment narrative and `recall_project_status` need the `analyze --all` pass to have data to draw on. Typical throughput on an M-class Mac is ~1–2 sessions/sec for full analysis.
 
-> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 881 tests in the suite.*
+> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 899 tests in the suite.*
 
 **Full docs:** [Longhand Wiki](https://github.com/Wynelson94/longhand/wiki) — getting started, CLI reference, MCP tools reference, architecture, and troubleshooting.
 
@@ -141,7 +141,7 @@ Longhand pins `chromadb<1.0` for **every** Python version, not just 3.14. The pi
 
 **Windows is not supported. Use WSL2.** A `windows-latest × py3.12` leg runs on every PR, but it's a non-blocking `continue-on-error` step — and it fails. 18 core tests fail on every run as of 1.3.2 (hook install/uninstall idempotency, config-file paths, redaction, live-ingest line counting, demo cleanup, backup remote and path handling, and more — tracked in [#112](https://github.com/Wynelson94/longhand/issues/112)), not flaky edge cases. The job shows green in GitHub's UI only because `continue-on-error` swallows the failed step; it is evidence-gathering, not a claim that Longhand works there. **Linux (3.10–3.14) is the only platform CI actually gates**; there is no macOS leg. macOS is the author's daily-driver OS and where it's validated by hand (see Stats), but it isn't independently verified in CI.
 
-Two things are macOS-specific regardless of the CI matrix: `schedule install-reconciler` installs a launchd job and is a no-op elsewhere (use cron/systemd-user on Linux; on Windows, use WSL2). `mcp install` also only ever writes Claude Desktop's macOS config path ([#105](https://github.com/Wynelson94/longhand/issues/105)) — there's no Claude Desktop release for Linux, and Windows isn't supported ([#112](https://github.com/Wynelson94/longhand/issues/112)); wiring a Windows Claude Desktop to a WSL2 install would mean hand-editing its config to launch Longhand through `wsl.exe`, which is untested.
+One thing is macOS-specific regardless of the CI matrix: `schedule install-reconciler` installs a launchd job and is a no-op elsewhere (use cron/systemd-user on Linux; on Windows, use WSL2). `mcp install` writes Claude Desktop's config wherever that app keeps it: `~/Library/Application Support/Claude` on macOS, `%APPDATA%\Claude` on Windows (or the packaged app's private copy of it), and `~/.config/Claude` on Linux. On Windows and Linux it writes nothing if Claude Desktop isn't there. Only the macOS path has been tried against a real install. Wiring a Windows Claude Desktop to a WSL2 install would mean hand-editing its config to launch Longhand through `wsl.exe`, which is untested.
 
 **Codex Desktop and Codex CLI** threads are captured into the same archive from 1.1.0 — see [Works with Codex](#works-with-codex).
 
@@ -606,7 +606,7 @@ Longhand is flat-cost: the cap is per-call, not per-corpus. Recalling across 10 
 
 ---
 
-881 tests in the suite, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions; all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
+899 tests in the suite, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions; all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
 
 ---
 

@@ -665,3 +665,17 @@ def _ingestion_log(sqlite: Any) -> list[tuple[Any, ...]]:
         return [
             tuple(r) for r in conn.execute("SELECT * FROM ingestion_log ORDER BY transcript_path")
         ]
+
+
+def test_restore_hint_names_the_clones_own_remote(
+    runner: CliRunner, backed_up: SimpleNamespace
+) -> None:
+    """#123: a restored config.json has no backup.remote, but the clone has an origin."""
+    data_dir = backed_up.tmp / "new-machine"
+    GitRepo.clone(str(backed_up.bare), data_dir / "backup")
+
+    result = runner.invoke(app, ["restore", "--skip-analysis", "--data-dir", str(data_dir)])
+
+    assert result.exit_code == 0, result.output
+    assert f"longhand backup init --remote {backed_up.bare}" in result.output
+    assert "<url>" not in result.output

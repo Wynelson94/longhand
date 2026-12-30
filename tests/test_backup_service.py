@@ -854,3 +854,16 @@ def test_configure_keeps_the_rules_a_clone_already_had(env: Any) -> None:
     env.repo.configure()
     env.repo.configure()
     assert attributes.read_text().splitlines() == ["*.md text", "* -text"]
+
+
+def test_no_push_run_works_offline(env: Any) -> None:
+    """#119: --no-push is what you use without a network, so it must not fetch."""
+    _ingest(env.store, _session_file(env.tmp, "s-one", "hello"))
+    env.bare.rename(env.tmp / "unreachable.git")
+
+    report = run_backup(env.sqlite, env.data_dir, push=False)
+
+    assert (report.commits, report.error) == (1, None)
+
+    (env.tmp / "unreachable.git").rename(env.bare)
+    assert run_backup(env.sqlite, env.data_dir).pushed is True

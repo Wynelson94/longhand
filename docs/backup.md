@@ -116,7 +116,7 @@ session holds that event twice, one copy masked and one verbatim.
 
 ```sh
 longhand backup            # export what changed, commit, push
-longhand backup --no-push  # commit into the clone; no push (still fetches first)
+longhand backup --no-push  # commit into the clone; no push, and no network at all
 longhand backup status     # remote, clone, pending sessions, last push, last error, masks
 longhand backup auto on    # let the scheduled reconciler push, at most once an hour
 longhand backup disable    # off; the clone and the remote keep what was pushed
@@ -149,7 +149,7 @@ run; the rest of the run goes on.
 
 ### More than one machine
 
-Every run fetches first. When the remote moved and this clone also holds
+Every run that pushes fetches first (`--no-push` stays offline). When the remote moved and this clone also holds
 commits of its own, the clone is reset to the remote and the sessions from
 its own commits are exported again from the local store, which is the source
 of truth; nothing is rebased, so a derived file such as `manifest.json` can

@@ -607,3 +607,17 @@ def test_backup_while_another_run_holds_the_lock_prints_one_line(
     assert isinstance(result.exception, SystemExit)  # not a BackupBusyError traceback
     assert "another backup run is in progress" in result.output
     assert "try again later" in result.output
+
+
+def test_init_prints_a_long_clone_path_on_one_line(
+    runner: CliRunner, data_dir: Path, tmp_path: Path, bare_remote: Path
+) -> None:
+    path = tmp_path / ("a-long-directory-name-" * 5) / "clone"
+    init = ["backup", "init", "--remote", str(bare_remote), "--path", str(path), "--yes"]
+    for expected in ("Created an empty clone at", "Using the existing clone at"):
+        result = runner.invoke(app, init)
+        assert result.exit_code == 0, result.output
+        assert f"{expected} {path}" in result.output
+
+    result = runner.invoke(app, ["backup", "disable"])
+    assert f"The clone stays at {path};" in result.output
