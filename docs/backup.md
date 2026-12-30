@@ -149,10 +149,11 @@ run; the rest of the run goes on.
 
 ### More than one machine
 
-Every run that pushes fetches first (`--no-push` stays offline). When the remote moved and this clone also holds
-commits of its own, the clone is reset to the remote and the sessions from
-its own commits are exported again from the local store, which is the source
-of truth; nothing is rebased, so a derived file such as `manifest.json` can
+Every run that pushes fetches first (`--no-push` stays offline). When the
+remote moved and this clone also holds commits of its own, the clone is reset
+to the remote and the sessions from its own commits are exported again from
+the local store, which is the source of truth; nothing is rebased, so a
+derived file such as `manifest.json` can
 never leave the clone stuck in a conflict. The local state file is checked
 against the clone on every run, so a re-created clone, a new `--path`, or a
 reset never hides a session that is not in the repository. A session in the

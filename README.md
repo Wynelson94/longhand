@@ -18,7 +18,7 @@
 
 > **If you have 20+ Claude Code sessions in `~/.claude/projects/`, Longhand can search across every fix, decision, and conversation you've had in ~29ms — without a single API call.**
 
-> **Does it use a lot of tokens? No — the tools you'll use most are capped by design.** A full `recall` across 100+ sessions returns ~4K tokens. Reading one raw session JSONL costs 10–50× more. See [Token budget](#token-budget) for which tools cap output and which don't.
+> **Does it use a lot of tokens? No — every tool caps its output.** A full `recall` across 100+ sessions returns ~4K tokens. Reading one raw session JSONL costs 10–50× more. See [Token budget](#token-budget) for each tool's cap.
 
 ```bash
 pip install longhand
@@ -608,7 +608,7 @@ The single most common question: *does Longhand consume a lot of tokens when Cla
 
 Longhand is flat-cost: the cap is per-call, not per-corpus. Recalling across 10 sessions and recalling across 1,000 sessions both come back in the same token envelope. And **Longhand itself makes zero API calls** — the only tokens consumed are the MCP payload Claude reads back. No LLM sits between you and your data.
 
-**Tuning:** the five tools listed above accept a `max_chars` parameter that can be lowered per-call. `summary_only: true` on `get_session_timeline` drops the `content` field and shrinks payloads ~10×.
+**Tuning:** every tool accepts a `max_chars` parameter that can be lowered per-call. `summary_only: true` on `get_session_timeline` drops the `content` field and shrinks payloads ~10×.
 
 ---
 
