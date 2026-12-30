@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any
 
+from longhand.backup.gitrepo import NO_EOL_CONVERSION
 from longhand.redaction import redact_text, scan_text
 from longhand.timeutil import utcnow
 from longhand.version import __version__
@@ -38,6 +39,7 @@ MANIFEST_FILENAME = "manifest.json"
 SESSION_META_FILENAME = "session.json"
 README_FILENAME = "README.md"
 GITIGNORE_FILENAME = ".gitignore"
+GITATTRIBUTES_FILENAME = ".gitattributes"
 CODEX_PREFIX = "codex:"
 
 _UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
@@ -451,6 +453,19 @@ _GITIGNORE_LINES = (
     "*.old/",
     ".DS_Store",
 )
+
+
+def write_gitattributes_if_absent(repo_root: Path) -> None:
+    """Tell git never to convert line endings in the backup.
+
+    Whole lines are compared and hashed, so a checkout that rewrites them (a
+    user's own ``* text=auto``, say) makes every transcript look changed.
+    """
+    path = repo_root / GITATTRIBUTES_FILENAME
+    if path.exists():
+        return
+    repo_root.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(f"{NO_EOL_CONVERSION}\n".encode())
 
 
 def write_gitignore_if_absent(repo_root: Path) -> None:

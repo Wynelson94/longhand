@@ -1662,9 +1662,11 @@ def doctor(json_out: bool = False) -> None:
     _row("Storage", f"SQLite {_human_size(db_size)} · vectors {_human_size(chroma_size)}")
 
     # 8. Opt-in git backup: off unless `longhand backup init` ran on this machine.
+    from rich.markup import escape
+
     from longhand.backup.service import backup_status_line
 
-    _row("Backup", backup_status_line(store.data_dir))
+    _row("Backup", escape(backup_status_line(store.data_dir)))
 
     with store.sqlite.connect() as conn:
         aux_events = conn.execute(

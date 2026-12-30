@@ -29,6 +29,7 @@ from longhand.backup.export import (
     read_manifest,
     session_rel_dir,
     session_source,
+    write_gitattributes_if_absent,
     write_gitignore_if_absent,
     write_manifest,
     write_readme_if_absent,
@@ -387,6 +388,22 @@ def _finish(
     return report
 
 
+def _record_refusal(data_dir: Path, message: str) -> None:
+    """Save why a run could not start, so doctor and ``backup status`` show it.
+
+    The next successful run clears it. A run already in progress keeps the
+    state file to itself and reports its own outcome.
+    """
+    try:
+        with _backup_lock(data_dir):
+            state = BackupState.load(data_dir)
+            state.last_run_at = utcnow().isoformat()
+            state.last_error = message
+            state.save(data_dir)
+    except (BackupBusyError, OSError):
+        pass
+
+
 def run_backup(
     sqlite: SQLiteStore,
     data_dir: Path,
@@ -401,8 +418,8 @@ def run_backup(
     """Export every changed session into the backup repository, commit, push.
 
     Raises ``BackupDisabledError`` unless backups are enabled and the clone
-    is the one init validated, ``BackupBusyError`` while another run holds
-    the lock. A push failure or a session that fails to export is reported,
+    is the one init validated (a refused clone is recorded in the state, so
+    doctor shows it), ``BackupBusyError`` while another run holds the lock. A push failure or a session that fails to export is reported,
     never raised: the commits stay local and the next run pushes them, the
     session is tried again next time. Any other failure is recorded in the
     state before it propagates, so doctor shows it.
@@ -412,7 +429,12 @@ def run_backup(
     if not config.enabled:
         raise BackupDisabledError("backups are off on this machine; run longhand backup init first")
     repo = GitRepo(config.repo_path(data_dir))
-    check_repo(repo, config)
+    try:
+        check_repo(repo, config)
+    except (BackupDisabledError, GitError) as exc:
+        if not dry_run:
+            _record_refusal(data_dir, str(exc))
+        raise
 
     state = BackupState.load(data_dir)
     if dry_run:
@@ -511,6 +533,7 @@ def _run_locked(
 
     try:
         write_gitignore_if_absent(repo.path)
+        write_gitattributes_if_absent(repo.path)
         _copy_config(data_dir, repo.path)
         write_readme_if_absent(repo.path)
         batch = 0
@@ -618,6 +641,10 @@ def backup_status(data_dir: Path, sqlite: SQLiteStore) -> dict[str, Any]:
     }
 
 
+# Enough for the reason a clone was refused; `backup status` has the full text.
+_STATUS_REASON_CHARS = 200
+
+
 def backup_status_line(data_dir: Path) -> str:
     """One cell for doctor: ``off`` | ``on · never pushed`` | ``auto · last push 3 h ago`` …"""
     config = BackupConfig.load(data_dir)
@@ -626,7 +653,10 @@ def backup_status_line(data_dir: Path) -> str:
     state = BackupState.load(data_dir)
     mode = "auto" if config.auto else "on"
     if state.last_error:
-        return f"{mode} · last run FAILED {_age_text(state.last_run_at)}"
+        reason = " ".join(state.last_error.split())
+        if len(reason) > _STATUS_REASON_CHARS:
+            reason = reason[: _STATUS_REASON_CHARS - 1] + "…"
+        return f"{mode} · last run FAILED {_age_text(state.last_run_at)}: {reason}"
     if state.last_push_at is None:
         return f"{mode} · never pushed"
     return f"{mode} · last push {_age_text(state.last_push_at)}"

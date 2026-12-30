@@ -70,8 +70,9 @@ prompt too.
 - **`config.json`**, minus the `backup` section (the clone path is
   machine-specific).
 - A `README.md` explaining the layout and how to restore, a `manifest.json`
-  with the format version and the session count, and a `.gitignore` for the
-  working files a run may leave behind.
+  with the format version and the session count, a `.gitignore` for the
+  working files a run may leave behind, and a `.gitattributes` that stops git
+  from converting line endings.
 
 Nothing is encrypted. Whoever can read the remote can read your sessions.
 Encryption at rest is a follow-up; until then, treat the repository like the
@@ -132,12 +133,13 @@ minutes on macOS. It backs up at most once an hour, only when something
 changed, with masking always on. Network and git failures go to
 `~/.longhand/logs/backup.log` and never affect the reconciler. `longhand
 doctor` shows a `Backup` row: `off`, `on · never pushed`, `on · last push
-12 min ago`, `auto · last push 2 h ago`, or `on · last run FAILED 3 h ago`
-when a run hit an error after its checks (a session that failed to export, a
-fetch or push that failed, or an exception mid-run); `backup status` has the
-message. A run refused at the start (no clone, an origin that isn't
-`backup.remote`, another run holding the lock) is not recorded there; auto
-mode logs it to `logs/backup.log`.
+12 min ago`, `auto · last push 2 h ago`, or `on · last run FAILED 3 h ago: …`
+with the reason: a session that failed to export, a fetch or push that
+failed, an exception mid-run, or a clone the run refused to use (missing, an
+origin that isn't `backup.remote`, or not a Longhand backup). The next
+successful run clears it, and `backup status` has the full message. A run
+refused because another one holds the lock is not a failure and is not
+recorded there; auto mode logs it to `logs/backup.log`.
 
 **A failed push** is reported, not raised: the commits stay in the clone and
 the next run pushes them, or, if the remote moved in between, exports those
@@ -160,8 +162,7 @@ then the lines only this machine had), and a copy that is a subset of what
 the repository holds changes nothing. A restored machine that keeps backing
 up therefore adds nothing until a session actually changes. Two runs on one
 machine never overlap: while one holds `backup.lock`, a second stops at once
-with "another backup run is in progress (pid N); try again later" (for now
-at the end of a Python traceback, exit 1).
+with "another backup run is in progress (pid N); try again later", exit 1.
 
 ## Restore
 
@@ -176,13 +177,13 @@ point it at), parses every transcript with the current parser, and ingests
 it under the ingest lock. Vectors and the derived tables (episodes,
 segments, outcomes, projects) are rebuilt by the ingest pipeline;
 `--skip-analysis` defers the analysis so you can run `longhand analyze --all`
-later. `config.json` is restored only when this data dir has none. A second
-`restore` imports nothing: a session is skipped when this machine's
-`backup-state.json` already records its sha256. The store itself is not
-checked, so a store that already holds the sessions but has no state file
-re-imports every one from the copy (masked text replaces rows with the same
-id), and an emptied store whose `backup-state.json` survived imports
-nothing: move that file aside first.
+later. `config.json` is restored only when this data dir has none.
+
+The store decides what is imported. A session it lacks comes in whole, one it
+holds in part gets only the missing events, and one it holds in full is
+skipped, so a second `restore` adds nothing. Rows already in the store are
+never replaced: the repository's copy is usually masked, and your verbatim
+text stays. To check all this, every `restore` reads the whole repository.
 
 What comes back is the record, not the rows. Restore is the current parser's
 view of the transcripts, exactly as `analyze --all` is the current

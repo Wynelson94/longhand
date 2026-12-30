@@ -20,6 +20,8 @@ from pathlib import Path
 from longhand.private_dir import make_private_dir, tighten_dir
 
 DEFAULT_BRANCH = "main"
+# As a gitattributes rule: every file, no line-ending conversion.
+NO_EOL_CONVERSION = "* -text"
 IDENTITY_NAME = "Longhand backup"
 IDENTITY_EMAIL = "backup@longhand.invalid"
 
@@ -191,14 +193,19 @@ class GitRepo:
         existed = repo.path.is_dir()
         make_private_dir(repo.path)
         tighten_dir(repo.path)
+        # Configured before the first checkout: by then a global core.autocrlf
+        # (Git for Windows sets it) would already have rewritten every line ending.
+        clone_args = ("clone", "-q", "--no-checkout", "--", remote, str(repo.path))
         try:
-            _run_git([repo.git, *_EXT_GUARD, "clone", "-q", "--", remote, str(repo.path)])
+            _run_git([repo.git, *_EXT_GUARD, *clone_args])
         except GitError:
             if not existed:
                 with suppress(OSError):
                     repo.path.rmdir()
             raise
         repo.configure()
+        if repo.head() is not None:
+            repo.run("reset", "-q", "--hard")
         return repo
 
     @staticmethod
@@ -210,6 +217,17 @@ class GitRepo:
     def configure(self) -> None:
         """Repo-local settings the backup relies on; safe to re-run on an adopted clone."""
         self.run("config", "core.autocrlf", "false")
+        # Outranks the user's own attributes file, and works before (or without)
+        # the .gitattributes the backup itself carries.
+        attributes = (
+            self.path / self.run("rev-parse", "--git-path", "info/attributes").stdout.strip()
+        )
+        rules = attributes.read_text(encoding="utf-8") if attributes.exists() else ""
+        if rules.splitlines()[-1:] != [NO_EOL_CONVERSION]:  # the last matching rule wins
+            attributes.parent.mkdir(parents=True, exist_ok=True)
+            if rules and not rules.endswith("\n"):
+                rules += "\n"
+            attributes.write_bytes(f"{rules}{NO_EOL_CONVERSION}\n".encode())
         self.run("config", "commit.gpgsign", "false")
         self._ensure_identity()
         tighten_dir(self.path)  # an adopted clone may predate this

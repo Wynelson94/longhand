@@ -589,3 +589,21 @@ def test_init_refuses_a_remote_with_a_token_and_never_stores_or_prints_it(
     assert TOKEN not in result.output
     assert "credential helper" in " ".join(result.output.split())
     assert not (data_dir / "config.json").exists()
+
+
+def test_backup_while_another_run_holds_the_lock_prints_one_line(
+    runner: CliRunner, data_dir: Path, tmp_path: Path, bare_remote: Path
+) -> None:
+    import os
+
+    repo = GitRepo.init(tmp_path / "clone", str(bare_remote))
+    data_dir.mkdir(exist_ok=True)
+    BackupConfig(enabled=True, remote=str(bare_remote), path=str(repo.path)).save(data_dir)
+    (data_dir / "backup.lock").write_text(f"{os.getpid()}\n")
+
+    result = runner.invoke(app, ["backup"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)  # not a BackupBusyError traceback
+    assert "another backup run is in progress" in result.output
+    assert "try again later" in result.output

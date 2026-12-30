@@ -83,7 +83,7 @@ def backup_root(
 
 
 def _run(*, dry_run: bool, push: bool, mask: bool, data_dir: str | None) -> None:
-    from longhand.backup.service import BackupDisabledError, run_backup
+    from longhand.backup.service import BackupBusyError, BackupDisabledError, run_backup
 
     if not mask:
         if not _stdin_is_tty():
@@ -114,6 +114,9 @@ def _run(*, dry_run: bool, push: bool, mask: bool, data_dir: str | None) -> None
     except BackupDisabledError as exc:
         console.print(f"[red]✗ {escape(str(exc))}[/red]", soft_wrap=True)
         console.print(f"[dim]Enable or repair with: {INIT_HINT}[/dim]")
+        raise typer.Exit(1) from None
+    except BackupBusyError as exc:
+        console.print(f"[red]✗ {escape(str(exc))}[/red]", soft_wrap=True)
         raise typer.Exit(1) from None
 
     masks = _mask_summary(report.mask_counts, report.sessions_masked)
@@ -438,8 +441,9 @@ def restore(
 ) -> None:
     """Rebuild the archive from a backup repository (new machine, or after a crash).
 
-    Every session the repository holds and this store does not is parsed again
-    by the current parser and ingested. Nothing is uploaded.
+    Every transcript is parsed again by the current parser, and what this store
+    lacks is ingested: whole sessions, or the missing part of one. Nothing
+    already in the store is replaced, and nothing is uploaded.
     """
     from longhand.backup.gitrepo import (
         GitError,
@@ -528,8 +532,8 @@ def restore(
         raise typer.Exit(1) from None
 
     console.print(
-        f"[green]✓[/green] {report.imported} session(s) imported ({report.events} events), "
-        f"{report.skipped} already present"
+        f"[green]✓[/green] {report.imported} session(s) imported, {report.completed} completed "
+        f"({report.events} events added), {report.skipped} already present"
     )
     if report.config_copied:
         console.print("  config.json restored (backup settings are not carried over)")
@@ -537,7 +541,7 @@ def restore(
         console.print(f"[red]✗ {escape(entry['session'])}: {escape(entry['error'])}[/red]")
     if len(report.errors) > 20:
         console.print(f"[red]… and {len(report.errors) - 20} more[/red]")
-    if skip_analysis and report.imported:
+    if skip_analysis and (report.imported or report.completed):
         console.print("  Analysis skipped: run longhand analyze --all when convenient")
     shown = redact_remote(remote_hint) if remote_hint else "<url>"
     console.print(
