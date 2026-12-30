@@ -18,10 +18,10 @@ hand-edited too, which is the very failure mode it is meant to prevent.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import re
-import subprocess
-import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -37,18 +37,14 @@ def _listed_tools() -> set[str]:
     return {t.name for t in asyncio.run(mcp_server.list_tools())}
 
 
-def _collected_test_count() -> int:
-    """Ask pytest, since parametrized cases are why grepping `def test_` lies."""
-    out = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
-        cwd=REPO,
-        capture_output=True,
-        text=True,
-    ).stdout
-    m = re.search(r"^(\d+) tests collected", out, re.M)
-    if not m:
-        pytest.skip(f"could not parse collection output: {out[-300:]!r}")
-    return int(m.group(1))
+def _doc_checker() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "check_docs_surface", REPO / "scripts" / "check_docs_surface.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 # ─── MCP surface ─────────────────────────────────────────────────────────────
@@ -184,21 +180,57 @@ def test_recall_narratives_never_send_claude_to_a_retired_tool():
 # ─── Measured figures ────────────────────────────────────────────────────────
 
 
-def test_readme_test_count_matches_collection():
-    """Both the badge and the prose, since #69 fixed one and missed the other."""
-    actual = _collected_test_count()
-    text = README.read_text()
+def test_docs_agree_with_the_code():
+    """Every doc, every count, every occurrence.
 
-    badge = re.search(r"tests-(\d+)%20passing", text)
-    assert badge, "Tests badge missing from README"
-    assert int(badge.group(1)) == actual, (
-        f"README badge claims {badge.group(1)} tests; pytest collects {actual}"
-    )
+    #69 fixed the README badge and missed the prose; the plugin README went
+    months claiming 17 tools and 103 tests because nothing read it (#107).
+    """
+    checker = _doc_checker()
+    tests = checker.collected_test_count()
+    if tests is None:
+        pytest.skip("could not parse pytest's collection output")
+    facts = {
+        "tools": len(_listed_tools()),
+        "tests": tests,
+        "retired": set(mcp_server._RETIRED_TOOLS),
+    }
+    found = {
+        str(doc.relative_to(REPO)): checker.problems(doc.read_text(encoding="utf-8"), **facts)
+        for doc in checker.DOCS
+    }
+    assert not {doc: p for doc, p in found.items() if p}
 
-    for claimed in re.findall(r"(\d+) unit tests passing", text):
-        assert int(claimed) == actual, (
-            f"README prose claims {claimed} tests; pytest collects {actual}"
-        )
+    # The check is only worth something while the docs still state the counts.
+    assert f"tests-{tests}%20passing" in README.read_text(encoding="utf-8")
+    plugin_readme = (REPO / ".claude-plugin" / "README.md").read_text(encoding="utf-8")
+    assert f"{tests} unit tests passing" in plugin_readme
+    assert f"{facts['tools']} MCP tools" in plugin_readme
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "gives Claude Code 17 MCP tools",
+        "exposes **16 active tools**",
+        "5 of the 16 tools",
+        "tests-7%20passing",
+        "7 unit tests passing",
+        "7 tests in the suite",
+        "- **`get_episode`** — full detail",
+        "Use `search_in_context` for that",
+        "longhand recap",
+    ],
+)
+def test_doc_checker_catches(claim: str):
+    retired = set(mcp_server._RETIRED_TOOLS)
+    assert _doc_checker().problems(claim, tools=13, tests=900, retired=retired)
+
+
+def test_doc_checker_allows_explaining_a_retired_name():
+    text = "`get_episode` → `find_episodes`. Don't call `get_episode`. All 13 MCP tools."
+    retired = set(mcp_server._RETIRED_TOOLS)
+    assert _doc_checker().problems(text, tools=13, tests=900, retired=retired) == []
 
 
 def test_corpus_figures_carry_a_measurement_date():

@@ -8,7 +8,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/longhand?label=PyPI&color=blue)](https://pypi.org/project/longhand/)
 ![Python](https://img.shields.io/badge/python-3.10+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-881%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-909%20passing-brightgreen)
 ![Local](https://img.shields.io/badge/100%25-local-informational)
 [![SafeSkill 93/100](https://img.shields.io/badge/SafeSkill-93%2F100_Verified%20Safe-brightgreen)](https://safeskill.dev/scan/wynelson94-longhand)
 
@@ -95,7 +95,7 @@ longhand analyze --all           # fill in episodes + segments + project/session
 
 `search`, timelines, file history, and commit lookup all work immediately after `--skip-analysis` — every event is embedded regardless of this flag. `recall`'s episode/segment narrative and `recall_project_status` need the `analyze --all` pass to have data to draw on. Typical throughput on an M-class Mac is ~1–2 sessions/sec for full analysis.
 
-> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 881 tests in the suite.*
+> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 909 tests in the suite.*
 
 **Full docs:** [Longhand Wiki](https://github.com/Wynelson94/longhand/wiki) — getting started, CLI reference, MCP tools reference, architecture, and troubleshooting.
 
@@ -427,12 +427,12 @@ Or install the [Claude Code plugin](https://github.com/Wynelson94/longhand) (shi
 After restarting the client, it has thirteen tools:
 
 **Core (searchable archive):**
-- `search` — semantic search with session, project, tool, file, and event_type filters (all combinable); pass `context_events` with a `session_id` to get each match wrapped in its surrounding conversation. When the query text itself names a project and no explicit `project_id`/`project_name`/`session_id` is given, results auto-scope to that project (payload becomes `{auto_scoped_to, auto_scope_hint, hits}`) — pass an explicit `session_id` to suppress it, or a project filter to make the scoping deliberate; there's currently no other override ([#102](https://github.com/Wynelson94/longhand/issues/102))
+- `search` — semantic search with session, project, tool, file, and event_type filters (all combinable); pass `context_events` with a `session_id` to get each match wrapped in its surrounding conversation. When the query text itself names a project and no explicit `project_id`/`project_name`/`session_id` is given, results auto-scope to that project (payload becomes `{auto_scoped_to, auto_scope_hint, hits}`) — pass `auto_scope: false` to search every project instead
 - `list_sessions` — recent sessions with project/time filters; pass `project_id` (plus optional `since`/`until`) for a project's outcome-enriched session timeline
 - `get_session_timeline` — chronological view with offset/tail pagination and summary-only scan mode (`tail: N` covers "the latest events / how did it end")
-- `replay_file` — reconstruct file state at a point in time
-- `get_file_history` — every edit to a file across all sessions
-- `get_stats` — storage statistics (its description currently promises a `data_dir` field it doesn't return — [#106](https://github.com/Wynelson94/longhand/issues/106))
+- `replay_file` — reconstruct file state at a point in time; a long file comes in parts (`next_offset`)
+- `get_file_history` — every edit to a file across all sessions; `limit` keeps only the most recent
+- `get_stats` — storage statistics, including which data directory is open
 
 **Proactive memory:**
 - `recall` — fuzzy natural-language recall (use this first): a narrative built from conversation segments and session timelines, with high-precision problem→fix episodes when the work left clean evidence. Since 1.2.2, an untimed query whose top match is 30+ days old *and* 30+ days older than the newest runner-up gets a leading note saying so (ranking is unchanged) — add a time phrase to skip the check
@@ -449,7 +449,7 @@ After restarting the client, it has thirteen tools:
 
 **Left the tool listing at v1.0, still answer forever with a migration preamble:** `search_in_context` → `search(context_events)` · `get_latest_events` → `get_session_timeline(tail)` · `get_project_timeline` → `list_sessions(project_id)` · `get_session_commits` → `find_commits(session_id)` · `get_episode` → `find_episodes(episode_id)` · `match_project` → `list_projects(match)`
 
-Output capping is uneven, not universal: `search`, `get_session_timeline`, `recall`, `recall_project_status`, and `find_commits` accept `max_chars` (pass `0` or negative to disable it, though that's rarely what you want); `list_sessions` and `list_projects` truncate at a fixed 16,000 characters *only in their default modes* — `list_sessions(project_id=…)` and `list_projects(match=…)` are on the uncapped path below; `get_file_history`, `replay_file`, `get_stats`, `find_episodes` (its list mode returns up to `limit` — default 20, max 1000 — not one episode; only `episode_id` detail mode is scoped to one), `list_plans`, and `reconcile` return whatever the query produces, uncapped ([#103](https://github.com/Wynelson94/longhand/issues/103)). See [Token budget](#token-budget) for the full breakdown.
+Every tool caps its output and accepts `max_chars`; `0` or a negative value means the tool's default. See [Token budget](#token-budget) for the full breakdown.
 
 Once installed, you can ask Claude things like *"what did we decide about the auth middleware in last week's session?"* and it will actually search its own past work.
 
@@ -580,19 +580,17 @@ Latency, benchmarked on the 2026-09-27 corpus (792 sessions) and not re-measured
 
 The single most common question: *does Longhand consume a lot of tokens when Claude uses it?*
 
-**Mostly no — but the cap isn't universal, so read this table.** Five of the 13 tools truncate their output and append a pagination hint before Claude ever sees it; two more cap at a fixed size, but only in their default mode; six return whatever the query produces, uncapped ([#103](https://github.com/Wynelson94/longhand/issues/103)). In practice `get_file_history`/`replay_file` are naturally scoped to one file (though a long edit history or a big file can still come back large); `find_episodes` is the one to watch — its default *list* mode has no natural scope and can return up to `limit` (max 1000) full episode rows uncapped, while only its `episode_id` *detail* mode is scoped to a single episode.
+**No. Every tool caps its output** and says how to get the rest when it cuts something.
 
-| Tool | Default output cap | Adjustable? |
-|---|---:|---|
-| `search` | 12,000 chars | `max_chars` |
-| `search` in context mode (`context_events`) | 20,000 chars | `max_chars` |
-| `get_session_timeline` | 16,000 chars | `max_chars` |
-| `recall`, `recall_project_status` | 16,000 chars | `max_chars` |
-| `find_commits` | 12,000 chars | `max_chars` |
-| `list_sessions`, `list_projects` (default mode) | 16,000 chars | no — fixed |
-| `list_sessions(project_id=…)`, `list_projects(match=…)` | none | no — uncapped |
-| `get_file_history`, `replay_file`, `get_stats`, `find_episodes`, `list_plans`, `reconcile` | none | no — uncapped |
-| Ceiling on the `max_chars` *parameter* (`MAX_OUTPUT_CHARS`) | 200,000 chars | pass `0` or negative to disable truncation entirely |
+| Tool | Default output cap |
+|---|---:|
+| `search`, `find_commits` | 12,000 chars |
+| `search` in context mode (`context_events`) | 20,000 chars |
+| `get_session_timeline`, `recall`, `recall_project_status`, `list_sessions`, `list_projects` | 16,000 chars |
+| `get_file_history`, `find_episodes`, `list_plans`, `get_stats`, `reconcile` | 50,000 chars |
+| `replay_file` | 100,000 chars of file content per call; `offset` reads on |
+
+`max_chars` changes the cap on any of them, up to 200,000. `0` or a negative value means the default.
 
 **Why this matters — the comparison:**
 
@@ -606,7 +604,7 @@ Longhand is flat-cost: the cap is per-call, not per-corpus. Recalling across 10 
 
 ---
 
-881 tests in the suite, covering the listing and dispatch of all 13 MCP tools (only `list_plans`'s handler isn't separately call-tested). Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions; all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
+909 tests in the suite, covering the listing and dispatch of all 13 MCP tools. Full security audit: zero critical findings, zero high findings. `~/.longhand/` is created with 0700 permissions; all SQL is parameterized; all inputs are bounded. Dependencies: chromadb, tokenizers, posthog, typer, rich, pydantic, mcp.
 
 ---
 

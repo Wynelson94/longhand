@@ -49,13 +49,13 @@ When a user asks about past work:
 - `list_sessions` accepts: `project` (path substring) or `project_id` (+ `since`/`until`) for an outcome-enriched project timeline
 - Always use the most specific filter available to reduce noise
 - `session_id` supports prefix matching (first 8 chars is usually enough) on this server — but the `longhand-shared` server's tools need the exact `session_id` (no prefix matching there)
-- **`search` auto-scopes to a project** when the query text names one and you didn't pass `session_id`/`project_id`/`project_name` yourself: the payload becomes `{auto_scoped_to, auto_scope_hint, hits}` instead of a plain array. `list_sessions` and `search` can also come back as `{stale: true, stale_reason, ...}` when on-disk transcripts outrun the index — call `reconcile` with `fix=true` to catch up, then retry.
+- **`search` auto-scopes to a project** when the query text names one and you didn't pass `session_id`/`project_id`/`project_name` yourself: the payload becomes `{auto_scoped_to, auto_scope_hint, hits}` instead of a plain array. Pass `auto_scope: false` to search every project. `list_sessions` and `search` can also come back as `{stale: true, stale_reason, ...}` when on-disk transcripts outrun the index — call `reconcile` with `fix=true` to catch up, then retry.
 
 ## Deeper Tools (less common starting points)
 
 Beyond the decision tree above: `get_session_timeline` with `tail` (the last N events, replaces get_latest_events), `find_episodes` with `episode_id` (full detail: referenced events, diff, post-fix file state), `list_projects` with `match` (fuzzy candidates with scored reasons — "which project did you mean?"), `list_plans` (browse plan-file writes), `get_stats` (store health), and `reconcile` (re-ingest drift) — **`reconcile` defaults to a dry run; pass `fix=true` to actually heal.**
 
-Output size: `search`, `get_session_timeline`, `recall`, `recall_project_status`, and `find_commits` accept `max_chars` and truncate with a pagination hint. `get_file_history` and `replay_file` do not, but not in the same way: `get_file_history` cuts each entry's `old_content`/`new_content` to 800 characters, so what's unbounded is the *number* of edit rows — scope it to a `session_id` when a file has a long history. `replay_file` returns the complete file as of the point you asked for; `at_event_id` only picks *which* point in time, not how much of the file comes back, so it doesn't help with a large file.
+Output size: every tool accepts `max_chars` and says how to narrow when it truncates. For a file with a long edit history, `get_file_history` takes `limit` (the most recent N edits) or a `session_id`. `replay_file` returns a long file in parts: when `next_offset` is a number, call again with that `offset`.
 
 ## Codex sessions (1.1.0+)
 

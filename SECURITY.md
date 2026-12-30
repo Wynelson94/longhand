@@ -104,7 +104,7 @@ MAX_LIMIT = 1000        # max result count for any MCP tool
 MAX_OUTPUT_CHARS = 200000  # max output size for any MCP response
 ```
 
-All MCP tool `limit` parameters are capped at 1000 via `_limit()`. `max_chars` parameters are clamped to 200KB at the top end via `_max_chars()` — but `0` or a negative value disables truncation entirely, and 6 of the 13 tools (`get_file_history`, `replay_file`, `get_stats`, `find_episodes`, `list_plans`, `reconcile`) never call `_max_chars`/`_truncate_output` at all — and neither do `list_sessions(project_id=…)` or `list_projects(match=…)` — so their output is unbounded by this mechanism regardless ([#103](https://github.com/Wynelson94/longhand/issues/103)). Integer and boolean parameters are coerced from strings via `_int()`/`_bool()` to handle MCP bridge type mismatches.
+All MCP tool `limit` parameters are capped at 1000 via `_limit()`. `max_chars` parameters are clamped to 200KB at the top end via `_max_chars()` — and `0` or a negative value means the tool's default. Every tool's output is capped: `replay_file` limits the file content per call, the rest limit the whole response. Integer and boolean parameters are coerced from strings via `_int()`/`_bool()` to handle MCP bridge type mismatches.
 
 ### SQLite concurrency
 
