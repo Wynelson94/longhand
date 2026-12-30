@@ -478,13 +478,13 @@ def test_restore_reports_lines_the_parser_cannot_take(
 # ─── Phase 5 finding: two sessions sharing one event id ───────────────────────
 
 
-def test_restore_marks_a_session_whose_only_event_another_session_took(
+def test_restore_keeps_a_session_whose_only_event_another_session_owns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The store keeps one row per event id. When two backed-up transcripts share
-    an id (one real pair in the author's archive), the later import takes the
-    row and the other session is left with no joined event; it must still get a
-    state mark, or every restore re-imports it and the row flips back and forth."""
+    an id (one real pair in the author's archive), the first import owns the row
+    and a later one never takes it. A session left with no event of its own
+    still gets a row and a state mark, and the next restore changes nothing."""
     from longhand.backup.export import export_session, write_manifest
 
     monkeypatch.setattr("longhand.parser.redaction_enabled", lambda: False)
@@ -504,9 +504,9 @@ def test_restore_marks_a_session_whose_only_event_another_session_took(
             }
         )
 
-    first = tmp_path / "a-first.jsonl"  # May: sorts first in the repo, imported first
-    first.write_text(line("a-first", shared, "2026-05-28T18:14:19.000Z", "lone line") + "\n")
-    second = tmp_path / "b-second.jsonl"  # June: imported second, takes the shared row
+    first = tmp_path / "a-first.jsonl"  # July: imported second, its one id is taken
+    first.write_text(line("a-first", shared, "2026-07-28T18:14:19.000Z", "lone line") + "\n")
+    second = tmp_path / "b-second.jsonl"  # June: sorts first in the repo, owns the shared row
     second.write_text(
         line("b-second", "b-u1", "2026-06-01T09:00:00.000Z", "hello")
         + "\n"
@@ -529,9 +529,139 @@ def test_restore_marks_a_session_whose_only_event_another_session_took(
     first_pass = restore_backup(fresh, repo_root)
 
     assert (first_pass.imported, first_pass.errors) == (2, [])
-    assert _event_count(fresh.sqlite, "a-first") == 0  # the row went to b-second
+    assert _event_count(fresh.sqlite, "a-first") == 0  # the row stays with b-second
+    assert _event_count(fresh.sqlite, "b-second") == 2
     assert set(BackupState.load(fresh.data_dir).sessions) == {"a-first", "b-second"}
 
     second_pass = restore_backup(fresh, repo_root)
     assert (second_pass.imported, second_pass.skipped) == (0, 2)
     assert _event_count(fresh.sqlite, "b-second") == 2
+
+
+# ─── The store decides, not the state file (#135) ─────────────────────────────
+
+
+def _rows(sqlite: Any) -> dict[str, tuple[Any, ...]]:
+    with sqlite.connect() as conn:
+        return {
+            r["event_id"]: tuple(r) for r in conn.execute("SELECT * FROM events ORDER BY event_id")
+        }
+
+
+def test_restore_refills_an_emptied_store_whose_state_file_survived(
+    backed_up: SimpleNamespace,
+) -> None:
+    fresh = _fresh_store(backed_up.tmp, "crashed")
+    shutil.copy(backed_up.store.data_dir / "backup-state.json", fresh.data_dir)
+
+    report = restore_backup(fresh, backed_up.repo.path)
+
+    assert (report.imported, report.skipped, report.errors) == (2, 0, [])
+    assert _rows(fresh.sqlite).keys() == _rows(backed_up.store.sqlite).keys()
+
+
+def test_restore_never_replaces_verbatim_rows_with_the_masked_copy(
+    temp_store: Any, tmp_path: Path, bare_remote: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("longhand.parser.redaction_enabled", lambda: False)
+    token = "ghp_" + "A" * 36
+    _ingest(temp_store, _session_file_for(tmp_path, "secret", f"the key is {token}"))
+    repo = GitRepo.init(tmp_path / "backup", str(bare_remote))
+    BackupConfig(enabled=True, remote=str(bare_remote), path=str(repo.path)).save(
+        temp_store.data_dir
+    )
+    assert run_backup(temp_store.sqlite, temp_store.data_dir).sessions_masked == 1
+    (temp_store.data_dir / "backup-state.json").unlink()
+    session_before = temp_store.sqlite.get_session("secret")
+    rows_before = _rows(temp_store.sqlite)
+
+    report = restore_backup(temp_store, repo.path)
+
+    assert (report.imported, report.completed, report.skipped) == (0, 0, 1)
+    assert _rows(temp_store.sqlite) == rows_before
+    assert token in json.dumps(rows_before["secret-user-1"])
+    assert temp_store.sqlite.get_session("secret") == session_before
+
+
+def test_restore_adds_only_the_missing_part_of_a_session(backed_up: SimpleNamespace) -> None:
+    store, sid = backed_up.store, "test-session-1"
+    whole = _rows(store.sqlite)
+    session_before = store.sqlite.get_session(sid)
+    log_before = _ingestion_log(store.sqlite)
+    pairs_before = _tool_pairs(store.sqlite)
+    assert pairs_before
+    with store.sqlite.connect() as conn:
+        lost = [
+            r[0]
+            for r in conn.execute(
+                "SELECT event_id FROM events WHERE session_id = ? AND event_type = 'tool_result'",
+                (sid,),
+            )
+        ]
+        assert lost
+        conn.executemany("DELETE FROM events WHERE event_id = ?", [(i,) for i in lost])
+        conn.execute("UPDATE tool_pairs SET result_event_id = NULL")
+        conn.execute(
+            "UPDATE sessions SET event_count = event_count - ? WHERE session_id = ?",
+            (len(lost), sid),
+        )
+
+    report = restore_backup(store, backed_up.repo.path)
+
+    assert (report.imported, report.completed, report.skipped) == (0, 1, 1)
+    assert (report.events, report.errors) == (len(lost), [])
+    assert _rows(store.sqlite) == whole
+    assert _tool_pairs(store.sqlite) == pairs_before
+    session = store.sqlite.get_session(sid)
+    for key in ("transcript_path", "event_count", "started_at", "ended_at", "project_path"):
+        assert session[key] == session_before[key], key
+    # The original transcript's read position and pipeline stage are not ours to move.
+    assert _ingestion_log(store.sqlite) == log_before
+    # The next backup looks at the session again, and finds nothing to add.
+    again = run_backup(store.sqlite, store.data_dir)
+    assert (again.planned, again.added, again.grown) == (1, 0, 0)
+
+
+def test_restore_matches_lines_whose_event_id_changed(
+    temp_store: Any, tmp_path: Path, bare_remote: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``unk-<n>`` ids follow the line number of whichever parse made them."""
+    monkeypatch.setattr("longhand.parser.redaction_enabled", lambda: False)
+    path = _session_file_for(tmp_path, "renumbered", "hello")
+    extra = {
+        "type": "brand-new-entry",
+        "sessionId": "renumbered",
+        "timestamp": "2026-06-01T09:00:01.000Z",
+        "note": "ghp_" + "B" * 36,
+    }
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(extra) + "\n")
+    _ingest(temp_store, path)
+    with temp_store.sqlite.connect() as conn:
+        changed = conn.execute(
+            "UPDATE events SET event_id = 'unk-77' WHERE event_id LIKE 'unk-%'"
+        ).rowcount
+    assert changed == 1
+    repo = GitRepo.init(tmp_path / "backup", str(bare_remote))
+    BackupConfig(enabled=True, remote=str(bare_remote), path=str(repo.path)).save(
+        temp_store.data_dir
+    )
+    run_backup(temp_store.sqlite, temp_store.data_dir)
+    before = _rows(temp_store.sqlite)
+
+    report = restore_backup(temp_store, repo.path)
+
+    assert (report.completed, report.skipped) == (0, 1)
+    assert _rows(temp_store.sqlite) == before
+
+
+def _tool_pairs(sqlite: Any) -> list[tuple[Any, ...]]:
+    with sqlite.connect() as conn:
+        return [tuple(r) for r in conn.execute("SELECT * FROM tool_pairs ORDER BY tool_use_id")]
+
+
+def _ingestion_log(sqlite: Any) -> list[tuple[Any, ...]]:
+    with sqlite.connect() as conn:
+        return [
+            tuple(r) for r in conn.execute("SELECT * FROM ingestion_log ORDER BY transcript_path")
+        ]

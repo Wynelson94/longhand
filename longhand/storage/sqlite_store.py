@@ -243,6 +243,21 @@ class SQLiteStore:
             )
         return len(rows)
 
+    def existing_event_ids(self, event_ids: list[str]) -> set[str]:
+        """Which of these event ids the store holds, under any session."""
+        held: set[str] = set()
+        with self.connect() as conn:
+            for start in range(0, len(event_ids), 500):
+                chunk = event_ids[start : start + 500]
+                marks = ",".join("?" * len(chunk))
+                held.update(
+                    row[0]
+                    for row in conn.execute(
+                        f"SELECT event_id FROM events WHERE event_id IN ({marks})", chunk
+                    )
+                )
+        return held
+
     def build_tool_pairs_from_events(self, events: list[Event]) -> list[dict[str, Any]]:
         """Construct tool_pair rows from a list of parsed events.
 
