@@ -9,6 +9,7 @@ for diagnostics.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import shutil
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -32,9 +34,26 @@ console = Console()
 
 
 CLAUDE_SETTINGS_PATH = Path.home() / ".claude" / "settings.json"
-CLAUDE_DESKTOP_CONFIG_PATH = (
-    Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
-)
+
+
+def _claude_desktop_config_path() -> Path:
+    """Where Claude Desktop reads its config on this OS."""
+    name = "claude_desktop_config.json"
+    home = Path.home()
+    if sys.platform == "win32":
+        # The packaged (MSIX) app is given a private copy of %APPDATA%; a file
+        # written to the real one is never read.
+        local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+        packaged = sorted(local.glob("Packages/Claude_*/LocalCache/Roaming/Claude"))
+        if packaged:
+            return packaged[0] / name
+        return Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "Claude" / name
+    if sys.platform == "darwin":
+        return home / "Library" / "Application Support" / "Claude" / name
+    return Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "Claude" / name
+
+
+CLAUDE_DESKTOP_CONFIG_PATH = _claude_desktop_config_path()
 # `mcp install` writes Claude Desktop's config only; Claude Code registers the
 # server with its own CLI (or gets it from the plugin). setup and doctor both
 # print this, so it lives in one place.
@@ -53,14 +72,14 @@ def _load_json(path: Path) -> dict:
     if not path.exists():
         return {}
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         return {}
 
 
 def _save_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2))
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 # ─── Hook install ──────────────────────────────────────────────────────────
@@ -571,8 +590,22 @@ def schedule_uninstall_reconciler() -> None:
 # ─── MCP install ───────────────────────────────────────────────────────────
 
 
-def mcp_install() -> None:
-    """Install Longhand's MCP server into Claude Desktop config."""
+def mcp_install() -> bool:
+    """Install Longhand's MCP server into Claude Desktop config.
+
+    False when Claude Desktop is not on this machine. macOS is exempt: the
+    config has always been written there ahead of the app.
+    """
+    if sys.platform != "darwin" and not CLAUDE_DESKTOP_CONFIG_PATH.parent.is_dir():
+        console.print(
+            f"[yellow]Claude Desktop not found (no {escape(str(CLAUDE_DESKTOP_CONFIG_PATH.parent))}); "
+            "nothing was written. If it is installed, open it once and run "
+            "longhand mcp install again.[/yellow]\n"
+            f"[dim]For Claude Code, run: {CLAUDE_CODE_MCP_ADD}[/dim]",
+            soft_wrap=True,
+        )
+        return False
+
     config = _load_json(CLAUDE_DESKTOP_CONFIG_PATH)
     backup = _backup(CLAUDE_DESKTOP_CONFIG_PATH)
 
@@ -599,6 +632,7 @@ def mcp_install() -> None:
             border_style="green",
         )
     )
+    return True
 
 
 def mcp_uninstall() -> None:
@@ -1102,7 +1136,6 @@ def _freshness_status(store: LonghandStore) -> str | None:
     (reconcile's "changed" bucket) are counted too, and turn a green row
     yellow.
     """
-    import os
     import time as _time
 
     from longhand.parser import MAX_FILE_SIZE_BYTES
@@ -1468,6 +1501,39 @@ def _human_size(n: int) -> str:
     return f"{size:.1f} TB"
 
 
+def _claude_code_mcp_source(home: Path) -> str | None:
+    """How Claude Code gets the longhand server, or None when nothing provides it."""
+
+    def _dict(value: object) -> dict:
+        return value if isinstance(value, dict) else {}
+
+    def _read(path: Path) -> dict:
+        try:
+            return _dict(_load_json(path))
+        except (OSError, ValueError):
+            return {}
+
+    user = _read(home / ".claude.json")
+    if "longhand" in _dict(user.get("mcpServers")):
+        return "installed"
+
+    # Installed plugins are keyed "<plugin>@<marketplace>"; settings.json can switch one off.
+    plugins = _dict(_read(home / ".claude" / "plugins" / "installed_plugins.json").get("plugins"))
+    switches = _dict(_read(home / ".claude" / "settings.json").get("enabledPlugins"))
+    for key in plugins:
+        if key.split("@")[0] == "longhand" and switches.get(key) is not False:
+            return "provided by the Longhand plugin"
+
+    here = Path.cwd()
+    if "longhand" in _dict(_read(here / ".mcp.json").get("mcpServers")):
+        return "in this project's .mcp.json (this project only)"
+    projects = _dict(user.get("projects"))
+    scoped = [p for p, cfg in projects.items() if "longhand" in _dict(_dict(cfg).get("mcpServers"))]
+    if scoped:
+        return f"installed for {len(scoped)} project(s) only, not for every project"
+    return None
+
+
 def doctor(json_out: bool = False) -> None:
     """Diagnose Longhand installation and data."""
     rows: list[tuple[str, str]] = []
@@ -1574,19 +1640,9 @@ def doctor(json_out: bool = False) -> None:
         )
 
     # 4. Claude Code MCP installed?
-    cc_mcp_installed = False
-    cc_config = Path.home() / ".claude.json"
-    if cc_config.exists():
-        try:
-            cc_data = _load_json(cc_config)
-            servers = cc_data.get("mcpServers", {})
-            if "longhand" in servers:
-                cc_mcp_installed = True
-        except Exception:
-            pass
-
-    if cc_mcp_installed:
-        _row("Claude Code MCP", "[green]✓[/green] installed")
+    cc_mcp_source = _claude_code_mcp_source(Path.home())
+    if cc_mcp_source:
+        _row("Claude Code MCP", f"[green]✓[/green] {cc_mcp_source}")
     else:
         _row(
             "Claude Code MCP",
@@ -1662,8 +1718,6 @@ def doctor(json_out: bool = False) -> None:
     _row("Storage", f"SQLite {_human_size(db_size)} · vectors {_human_size(chroma_size)}")
 
     # 8. Opt-in git backup: off unless `longhand backup init` ran on this machine.
-    from rich.markup import escape
-
     from longhand.backup.service import backup_status_line
 
     _row("Backup", escape(backup_status_line(store.data_dir)))

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import typer
 from rich.markdown import Markdown
@@ -243,8 +243,8 @@ def setup(
     if not skip_mcp:
         console.print("\n[bold]4/5[/bold] Installing MCP server for Claude Desktop...")
         try:
-            _mcp_install()
-            console.print("[green]   ✓[/green] MCP server registered")
+            if _mcp_install():
+                console.print("[green]   ✓[/green] MCP server registered")
         except Exception as e:
             console.print(f"[red]   ✗ MCP install failed: {e}[/red]")
         console.print(
@@ -834,11 +834,10 @@ def search(
     # Resolve session prefix to full id if provided
     resolved_session = None
     if session:
-        rows = store.sqlite.list_sessions(limit=1000)
-        for r in rows:
-            if r["session_id"].startswith(session):
-                resolved_session = r["session_id"]
-                break
+        resolved_session = _resolve_prefix(store, session)
+        if resolved_session is None:
+            console.print(f"[red]No session matching: {escape(session)}[/red]")
+            raise typer.Exit(1)
 
     hits = store.vectors.search(
         query=query,
@@ -894,12 +893,7 @@ def timeline(
     store = _get_store(data_dir)
 
     # Resolve prefix
-    sessions_rows = store.sqlite.list_sessions(limit=1000)
-    full_id = None
-    for row in sessions_rows:
-        if row["session_id"].startswith(session_id):
-            full_id = row["session_id"]
-            break
+    full_id = _resolve_prefix(store, session_id)
 
     if not full_id:
         console.print(f"[red]No session found matching: {session_id}[/red]")
@@ -978,12 +972,7 @@ def replay(
     """Reconstruct the state of a file at a point in a session."""
     store = _get_store(data_dir)
 
-    sessions_rows = store.sqlite.list_sessions(limit=1000)
-    full_id = None
-    for row in sessions_rows:
-        if row["session_id"].startswith(session_id):
-            full_id = row["session_id"]
-            break
+    full_id = _resolve_prefix(store, session_id)
     if not full_id:
         console.print(f"[red]No session matching: {session_id}[/red]")
         raise typer.Exit(1)
@@ -1621,7 +1610,7 @@ def git_log(
 @app.command(rich_help_panel="Setup & health")
 def config(
     show: bool = typer.Option(
-        True, "--show/--edit", help="Show current config (default) or open for editing"
+        True, "--show/--edit", help="Show current config (default), or open the file in $EDITOR"
     ),
     set_key: str | None = typer.Option(
         None, "--set", help="Set a config key, e.g. --set hook.min_relevance=3.0"
@@ -1671,15 +1660,23 @@ def config(
             return
 
         # Load existing config
-        current: dict = {}
+        current: Any = {}
         if config_path.exists():
             try:
                 current = _json.loads(config_path.read_text(encoding="utf-8"))
-            except Exception:
-                current = {}
+            except (OSError, ValueError):
+                current = None
+            if not isinstance(current, dict):
+                # Writing now would replace every other setting in the file.
+                console.print(
+                    f"[red]✗ {escape(str(config_path))} is not valid JSON, so nothing was "
+                    "changed. Fix it with longhand config --edit.[/red]",
+                    soft_wrap=True,
+                )
+                raise typer.Exit(1)
 
         namespace, key = parts
-        if namespace not in current:
+        if not isinstance(current.get(namespace), dict):
             current[namespace] = {}
 
         # Parse value type
@@ -1697,6 +1694,25 @@ def config(
         config_path.write_text(_json.dumps(current, indent=2) + "\n", encoding="utf-8")
         console.print(f"[green]Set {key_path} = {current[namespace][key]}[/green]")
         return
+
+    if not show:
+        import click
+
+        make_private_dir(config_path.parent)
+        if not config_path.exists():
+            config_path.write_text("{}\n", encoding="utf-8")
+        click.edit(filename=str(config_path))
+        try:
+            valid = isinstance(_json.loads(config_path.read_text(encoding="utf-8")), dict)
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
+            console.print(
+                f"[red]✗ {escape(str(config_path))} is not a valid JSON object. Until it is "
+                "fixed, Longhand ignores the file and uses its defaults.[/red]",
+                soft_wrap=True,
+            )
+            raise typer.Exit(1)
 
     # Show current config
     from longhand.setup_commands import _load_hook_config
@@ -1745,7 +1761,7 @@ def config(
 
     console.print(table)
     console.print(f"\n[dim]Config file: {config_path}[/dim]")
-    console.print("[dim]Edit with: longhand config --set hook.min_relevance=3.0[/dim]")
+    console.print("[dim]Edit with: longhand config --set hook.min_relevance=3.0, or --edit[/dim]")
 
 
 # -----------------------------------------------------------------------------
@@ -2099,12 +2115,7 @@ def export(
         return
 
     # Session export — prefix match
-    sessions_rows = store.sqlite.list_sessions(limit=1000)
-    full_id = None
-    for row in sessions_rows:
-        if row["session_id"].startswith(target):
-            full_id = row["session_id"]
-            break
+    full_id = _resolve_prefix(store, target)
 
     if not full_id:
         console.print(f"[red]No episode or session matching: {target}[/red]")
@@ -2522,14 +2533,8 @@ def _session_tail(store, session_id: str, n: int, json_out: bool = False) -> Non
     """Tail one session — the body behind `status --session` (and the
     deprecated `continue` alias until it is removed at 1.0)."""
 
-    sessions_rows = store.sqlite.list_sessions(limit=1000)
-    full_id = None
-    session_row = None
-    for row in sessions_rows:
-        if row["session_id"].startswith(session_id):
-            full_id = row["session_id"]
-            session_row = row
-            break
+    full_id = _resolve_prefix(store, session_id)
+    session_row = store.sqlite.get_session(full_id) if full_id else None
 
     if not full_id or not session_row:
         console.print(f"[red]No session matching: {session_id}[/red]")
@@ -2799,7 +2804,8 @@ def prompt_hook_run_cmd():
 @mcp_app.command("install")
 def mcp_install_cmd():
     """Install Longhand's MCP server into Claude Desktop."""
-    _mcp_install()
+    if not _mcp_install():
+        raise typer.Exit(1)
 
 
 @mcp_app.command("uninstall")

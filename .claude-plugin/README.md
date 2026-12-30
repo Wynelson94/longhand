@@ -43,7 +43,7 @@ Longhand's thesis: **the model doesn't need to carry the memory — the disk doe
 
 ## Validated against real sessions
 
-Tested against 1,045 real sessions (1,039 Claude Code, 6 Codex) / 403,365 events / 5,640 git operations / 2,750 problem-fix episodes across 59 inferred projects (measured 2026-11-22). 909 unit tests passing. Security-audited with zero critical findings.
+Tested against 1,045 real sessions (1,039 Claude Code, 6 Codex) / 403,365 events / 5,640 git operations / 2,750 problem-fix episodes across 59 inferred projects (measured 2026-11-22). 927 unit tests passing. Security-audited with zero critical findings.
 
 ## Links
 

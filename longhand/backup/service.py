@@ -503,16 +503,17 @@ def _run_locked(
         say("committing files left behind by an interrupted run")
         committer.commit(LEFTOVER_MESSAGE)
 
-    try:
-        outcome = repo.fetch_and_ff()
-    except GitError as exc:
-        errors.append(f"fetch failed: {exc}")
-        say("fetch failed; continuing without the remote")
-    else:
-        if outcome == "fast-forward":
-            say("brought the repository up to date with the remote")
-        elif outcome == "reset":
-            say("the remote and this clone had both moved: took the remote, re-exporting")
+    if committer.push:  # nothing to push means no network: the next pushing run catches up
+        try:
+            outcome = repo.fetch_and_ff()
+        except GitError as exc:
+            errors.append(f"fetch failed: {exc}")
+            say("fetch failed; continuing without the remote")
+        else:
+            if outcome == "fast-forward":
+                say("brought the repository up to date with the remote")
+            elif outcome == "reset":
+                say("the remote and this clone had both moved: took the remote, re-exporting")
 
     index = index_repo_sessions(repo.path)
     pruned = prune_marks(state, index)
