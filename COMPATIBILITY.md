@@ -64,4 +64,4 @@ That last one earned its place. Through 0.13, `doctor` told every hook error to 
 - **Performance characteristics.** Ingest and recall latency may change in either direction.
 - **The Chroma vector index on disk.** It is a derived cache. Any release may require a re-index; your SQLite store is the source of truth and is covered by Promise 2.
 - **Python versions below the floor in `pyproject.toml`.** Dropping an end-of-life Python is a minor-version change, not a major one.
-- **Windows.** Not supported — use WSL2. A `windows-latest × py3.12` leg runs on every PR, but it's non-blocking and currently fails 18 core tests every run, 6 of them backup tests added in 1.3.0 ([#112](https://github.com/Wynelson94/longhand/issues/112)); see the README's Platform support section.
+- **Windows.** Not supported — use WSL2. A `windows-latest × py3.12` leg runs on every PR, but it's non-blocking. Its tests pass on `main`; 1.3.2 and earlier failed there ([#112](https://github.com/Wynelson94/longhand/issues/112)). Passing tests are not a support claim; see the README's Platform support section.
