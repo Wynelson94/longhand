@@ -223,6 +223,11 @@ class VectorStore:
 
         return hits
 
+    def has_events(self, session_id: str) -> bool:
+        """True when at least one of the session's events is embedded."""
+        found = self.events_collection.get(where={"session_id": session_id}, limit=1, include=[])
+        return bool(found["ids"])
+
     def count(self) -> int:
         return self.events_collection.count()
 

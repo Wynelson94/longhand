@@ -98,19 +98,13 @@ finalized again once it settles: one re-embed per resume. `longhand codex-sync
 --semantic` runs the full pipeline immediately on everything that scan
 discovers (still bounded by `--limit`, default 50), and `--no-finalize` keeps
 a run exact-only. `doctor` shows a "Codex finalizer" row while any thread is
-archived; `analyze` never embeds events, so it is not the remedy for one. If
-`analyze --all`/`--session` reaches an archived Codex thread anyway (it isn't
-excluded from the session list `analyze` iterates), it stamps that thread
-`analyzed` without ever calling the event-embedding step — and since the
-finalizer only looks at rollouts *not already* `analyzed`, that thread is
-then permanently skipped: not just deferred to the next scheduled run, but
-invisible to `recall`/semantic `search` until the rollout file changes again
-and triggers a fresh capture. The doctor "Codex finalizer" row goes quiet for
-it too, since it also counts by the `archived` stage. Separately, a
-long-running `longhand analyze --all` also holds the same ingest lock a
-scheduled finalization pass needs, which can delay (not block) other threads'
-finalization until the next scheduled run. [#97](https://github.com/Wynelson94/longhand/issues/97)
-tracks the permanent skip; the lock delay is the ingest lock working as designed.
+archived. If `analyze --all`/`--session` reaches an archived thread before the
+finalizer does, it embeds the thread's events as well, so the thread is fully
+indexed either way. Through 1.3.2 it skipped that step and the thread stayed out
+of semantic `search`; `longhand analyze --all` now repairs those threads too.
+A long-running `analyze --all` holds the same ingest lock a scheduled
+finalization pass needs, so it can delay other threads' finalization until the
+next scheduled run.
 
 ## Keeping capture current
 

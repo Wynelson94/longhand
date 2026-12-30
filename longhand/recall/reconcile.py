@@ -108,9 +108,15 @@ def full_ingest_state(
     Compares against `file_size`, which only a full ingest records. The Stop
     hook's live tail advances `last_offset` instead and never embeds or
     analyzes, so a file it has read to the end can still be "changed".
-    Shared by reconcile and doctor's "Recent ingest" row.
+    Shared by reconcile, doctor's "Recent ingest" row, and the staleness banner.
     """
-    if store.sqlite.already_ingested(str(path), st.st_size):
+    current = store.sqlite.already_ingested(str(path), st.st_size)
+    return ingest_state(current, st, now)
+
+
+def ingest_state(current: bool, st: os.stat_result, now: float) -> IngestState:
+    """`full_ingest_state` for a caller that already knows whether the sizes match."""
+    if current:
         return "current"
     if now - st.st_mtime >= DEFAULT_FINALIZE_AFTER_SECONDS:
         return "changed"
@@ -185,10 +191,10 @@ def run_reconcile(
                 # Vanished between discovery and stat: keep the row-based answer.
                 fully_indexed += 1
             else:
-                ingest_state = full_ingest_state(store, f, st, now)
-                if ingest_state == "changed":
+                file_state = full_ingest_state(store, f, st, now)
+                if file_state == "changed":
                     changed.append(f)
-                elif ingest_state == "settling":
+                elif file_state == "settling":
                     settling += 1
                 else:
                     fully_indexed += 1
