@@ -57,10 +57,13 @@ def _format_event(row: dict[str, Any], content_chars: int = 1500) -> dict[str, A
 def _truncate_output(text: str, max_chars: int, hint: str | None = None) -> str:
     """Cap output size and append a tool-specific pagination hint if truncated.
 
+    Every tool's output goes through here with a cap from `_max_chars`, which is
+    never zero or negative: no argument a caller can pass turns the cap off.
+
     `hint` names the parameters the emitting tool actually accepts — callers
     pass their own string so the suggestion matches the tool's surface.
     """
-    if max_chars <= 0 or len(text) <= max_chars:
+    if len(text) <= max_chars:
         return text
     hint_text = hint or "narrow your query"
     return text[:max_chars] + (f"\n\n[... truncated at {max_chars} chars. {hint_text}]")
@@ -76,6 +79,13 @@ _HINT_LATEST = "Use a smaller `limit` or filter by `event_type`."
 _HINT_RECALL = "Use a smaller `max_episodes` or a more specific query."
 _HINT_GIT = "Use a smaller `limit` or filter by `operation_type`."
 _HINT_PROJECTS = "Use a smaller `limit`, a `keyword`, or a `category` filter."
+_HINT_PROJECT_SESSIONS = "Use a smaller `limit`, or `since`/`until`."
+_HINT_MATCH = "Use a smaller `limit`."
+_HINT_FILE_HISTORY = "Use `limit` for only the most recent edits, or a `session_id`."
+_HINT_EPISODES = "Use a smaller `limit`, or a `keyword`, `project_ids`, `since` or `until` filter."
+_HINT_EPISODE = "Raise `max_chars`, or use `replay_file` for the file state."
+_HINT_PLANS = "Use a smaller `limit`."
+_HINT_RAISE = "Raise `max_chars`."
 
 
 MAX_LIMIT = 1000
@@ -89,6 +99,11 @@ MAX_LIMIT = 1000
 # `auto_scoped_to` in the payload — the evidence channel for tuning this.
 AUTO_SCOPE_MIN_SCORE = 0.8
 MAX_OUTPUT_CHARS = 200000
+# Defaults for tools that were uncapped before #103. Roomier than the 12-20k of
+# the search-style tools, because callers were used to getting everything.
+WIDE_OUTPUT_CHARS = 50000
+# About 25,000 tokens, which is where Claude Code cuts a tool result by default.
+REPLAY_CHARS = 100000
 MAX_QUERY_CHARS = 2000
 
 
@@ -194,8 +209,20 @@ def _query(value: Any) -> str:
 
 
 def _max_chars(value: Any, default: int) -> int:
-    """Coerce to int and cap at MAX_OUTPUT_CHARS."""
-    return min(_int(value, default), MAX_OUTPUT_CHARS)
+    """Coerce to int and cap at MAX_OUTPUT_CHARS; zero or less means the default."""
+    chars = _int(value, default)
+    return min(chars if chars > 0 else default, MAX_OUTPUT_CHARS)
+
+
+def _reply(payload: Any, arguments: dict[str, Any], default: int, hint: str) -> list[TextContent]:
+    """Dump a payload as JSON text, capped at the caller's `max_chars` or `default`."""
+    text = json.dumps(payload, indent=2, default=str)
+    cap = _max_chars(arguments.get("max_chars"), default)
+    return [TextContent(type="text", text=_truncate_output(text, cap, hint))]
+
+
+def _no_session(prefix: Any) -> list[TextContent]:
+    return [TextContent(type="text", text=f"No session matching: {prefix}")]
 
 
 def _bool(value: Any, default: bool) -> bool:
@@ -278,6 +305,11 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": "Scope search to a project by name substring (e.g. 'gonzo')",
                     },
+                    "auto_scope": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "When the query text names a project and no session or project filter is set, results are limited to that project. Pass false to search every project.",
+                    },
                     "event_type": {
                         "type": "string",
                         "description": "Filter: user_message, assistant_text, assistant_thinking, tool_call, tool_result",
@@ -346,6 +378,11 @@ async def list_tools() -> list[Tool]:
                         "type": "integer",
                         "default": 50,
                         "description": "Max results (default 50, capped at 1000)",
+                    },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": 16000,
+                        "description": "Max total output characters",
                     },
                 },
             },
@@ -436,8 +473,9 @@ async def list_tools() -> list[Tool]:
             description=(
                 "Reconstruct the exact state of a file at any point in a past session. "
                 "Applies every Write/Edit event verbatim from the session JSONL in order — "
-                "no summarization, no approximation. Returns the full file content as it "
-                "existed at that moment. Use when you need to see 'what did this file "
+                "no summarization, no approximation. Returns the file content as it "
+                "existed at that moment; a file longer than max_chars comes in parts, "
+                "with next_offset saying where the next one starts. Use when you need to see 'what did this file "
                 "look like after that refactor?' or 'what was the state before it broke?' "
                 "Pass at_event_id to stop replay at a specific event; omit it to get the "
                 "final state at session end. NOT for browsing every change to a file — "
@@ -460,6 +498,16 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": "Optional: stop replay at this event ID to get mid-session state. Omit for final state at session end.",
                     },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": REPLAY_CHARS,
+                        "description": "Max characters of file content to return",
+                    },
+                    "offset": {
+                        "type": "integer",
+                        "default": 0,
+                        "description": "Start this many characters into the file, to read the next part of a long one",
+                    },
                 },
                 "required": ["session_id", "file_path"],
             },
@@ -476,9 +524,12 @@ async def list_tools() -> list[Tool]:
                         "description": "Origin of the base content (write, initial_read, etc.)",
                     },
                     "edits_applied": {"type": "integer"},
+                    "content_chars": {"type": "integer"},
+                    "offset": {"type": "integer"},
+                    "next_offset": {"type": ["integer", "null"]},
                     "content": {
                         "type": "string",
-                        "description": "Full reconstructed file content at the requested point in time.",
+                        "description": "File content at the requested point in time, from offset up to max_chars.",
                     },
                 },
             },
@@ -505,6 +556,15 @@ async def list_tools() -> list[Tool]:
                         "type": "string",
                         "description": "Optional: limit to a single session (prefix match)",
                     },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": WIDE_OUTPUT_CHARS,
+                        "description": "Max total output characters",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Only the most recent N edits, still oldest first (default: all; capped at 1000)",
+                    },
                 },
                 "required": ["file_path"],
             },
@@ -527,9 +587,18 @@ async def list_tools() -> list[Tool]:
                 "have I indexed?' "
                 "NOT for searching session content — `search` and `recall` are the tools "
                 "for that. NOT for per-project counts — call `list_projects` for that. "
-                "Takes no parameters; output is a single flat object."
+                "Output is a single flat object."
             ),
-            inputSchema={"type": "object", "properties": {}},
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "max_chars": {
+                        "type": "integer",
+                        "default": WIDE_OUTPUT_CHARS,
+                        "description": "Max total output characters",
+                    },
+                },
+            },
             outputSchema={
                 "type": "object",
                 "description": "Flat key-value snapshot of Longhand's local store.",
@@ -647,6 +716,11 @@ async def list_tools() -> list[Tool]:
                         "default": False,
                         "description": "Apply the repairs: re-ingest missing, null-project, partially indexed, and changed transcripts. Defaults to false, which returns a dry-run summary.",
                     },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": WIDE_OUTPUT_CHARS,
+                        "description": "Max total output characters",
+                    },
                 },
             },
             outputSchema={
@@ -720,6 +794,11 @@ async def list_tools() -> list[Tool]:
                         "type": "integer",
                         "default": 20,
                         "description": "Max results (default 20, capped at 1000)",
+                    },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": WIDE_OUTPUT_CHARS,
+                        "description": "Max total output characters",
                     },
                 },
             },
@@ -823,6 +902,11 @@ async def list_tools() -> list[Tool]:
                         "default": False,
                         "description": "Return full project rows including aliases, keywords, languages JSON",
                     },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": 16000,
+                        "description": "Max total output characters",
+                    },
                 },
             },
             outputSchema={
@@ -861,6 +945,11 @@ async def list_tools() -> list[Tool]:
                         "default": 50,
                         "description": "Max plans to return (default 50, capped at 1000)",
                     },
+                    "max_chars": {
+                        "type": "integer",
+                        "default": WIDE_OUTPUT_CHARS,
+                        "description": "Max total output characters",
+                    },
                 },
             },
             outputSchema={
@@ -893,6 +982,8 @@ async def _tool_search(store: LonghandStore, arguments: dict[str, Any]) -> list[
     search_session_id = None
     if arguments.get("session_id"):
         search_session_id = _resolve_prefix(store, arguments["session_id"])
+        if search_session_id is None:
+            return _no_session(arguments["session_id"])
 
     # Resolve project_name → set of session_ids for post-filtering
     project_session_ids: set[str] | None = None
@@ -909,7 +1000,12 @@ async def _tool_search(store: LonghandStore, arguments: dict[str, Any]) -> list[
     # intersects to nothing whenever the guessed project doesn't contain that
     # session — returning zero hits with a hint that blames project scope.
     auto_scoped_to: str | None = None
-    if not project_id and not project_name and not search_session_id:
+    if (
+        _bool(arguments.get("auto_scope"), True)
+        and not project_id
+        and not project_name
+        and not search_session_id
+    ):
         try:
             matches = match_projects(store, query, top_k=1)
             if matches and matches[0].score >= AUTO_SCOPE_MIN_SCORE:
@@ -981,7 +1077,7 @@ async def _tool_search(store: LonghandStore, arguments: dict[str, Any]) -> list[
             envelope["auto_scoped_to"] = auto_scoped_to
             envelope["auto_scope_hint"] = (
                 f"Query appeared to name a project; results are scoped to "
-                f"'{auto_scoped_to}'. Pass project_name=None to override."
+                f"'{auto_scoped_to}'. Pass auto_scope=false to search every project."
             )
         if banner is not None:
             envelope["stale"] = True
@@ -1142,8 +1238,7 @@ async def _tool_list_sessions(store: LonghandStore, arguments: dict[str, Any]) -
         }
     else:
         payload = rows
-    output = json.dumps(payload, indent=2, default=str)
-    return [TextContent(type="text", text=_truncate_output(output, 16000, _HINT_LIST_SESSIONS))]
+    return _reply(payload, arguments, 16000, _HINT_LIST_SESSIONS)
 
 
 async def _tool_get_session_timeline(
@@ -1151,7 +1246,7 @@ async def _tool_get_session_timeline(
 ) -> list[TextContent]:
     full_id = _resolve_prefix(store, arguments["session_id"])
     if not full_id:
-        return [TextContent(type="text", text=f"No session matching: {arguments['session_id']}")]
+        return _no_session(arguments["session_id"])
 
     tail = _tail(arguments.get("tail"))
     offset = _offset(arguments.get("offset"))
@@ -1222,7 +1317,7 @@ async def _tool_get_latest_events(
 ) -> list[TextContent]:
     full_id = _resolve_prefix(store, arguments["session_id"])
     if not full_id:
-        return [TextContent(type="text", text=f"No session matching: {arguments['session_id']}")]
+        return _no_session(arguments["session_id"])
 
     limit = _limit(arguments.get("limit"), 10)
     max_chars = _max_chars(arguments.get("max_chars"), 16000)
@@ -1252,7 +1347,7 @@ async def _tool_get_latest_events(
 async def _tool_replay_file(store: LonghandStore, arguments: dict[str, Any]) -> list[TextContent]:
     full_id = _resolve_prefix(store, arguments["session_id"])
     if not full_id:
-        return [TextContent(type="text", text=f"No session matching: {arguments['session_id']}")]
+        return _no_session(arguments["session_id"])
 
     engine = ReplayEngine(store.sqlite)
     state = engine.file_state_at(
@@ -1263,24 +1358,24 @@ async def _tool_replay_file(store: LonghandStore, arguments: dict[str, Any]) -> 
     if not state:
         return [TextContent(type="text", text=f"No edits found for {arguments['file_path']}")]
 
-    return [
-        TextContent(
-            type="text",
-            text=json.dumps(
-                {
-                    "file_path": state.file_path,
-                    "session_id": state.session_id,
-                    "at_event_id": state.at_event_id,
-                    "at_timestamp": state.at_timestamp.isoformat(),
-                    "source": state.source,
-                    "edits_applied": state.edits_applied,
-                    "content": state.content,
-                },
-                indent=2,
-                default=str,
-            ),
-        )
-    ]
+    # Page the content itself rather than cutting the JSON, so a partial file
+    # says that it is partial and where the rest starts.
+    offset = _offset(arguments.get("offset"))
+    end = offset + _max_chars(arguments.get("max_chars"), REPLAY_CHARS)
+    payload = {
+        "file_path": state.file_path,
+        "session_id": state.session_id,
+        "at_event_id": state.at_event_id,
+        "at_timestamp": state.at_timestamp.isoformat(),
+        "source": state.source,
+        "edits_applied": state.edits_applied,
+        "content_chars": len(state.content),
+    }
+    if offset or end < len(state.content):
+        payload["offset"] = offset
+        payload["next_offset"] = end if end < len(state.content) else None
+    payload["content"] = state.content[offset:end]
+    return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
 
 
 async def _tool_get_file_history(
@@ -1290,7 +1385,11 @@ async def _tool_get_file_history(
     full_session = None
     if arguments.get("session_id"):
         full_session = _resolve_prefix(store, arguments["session_id"])
+        if full_session is None:
+            return _no_session(arguments["session_id"])
     edits = engine.file_history(arguments["file_path"], session_id=full_session)
+    if arguments.get("limit") is not None:
+        edits = edits[-_limit(arguments["limit"], MAX_LIMIT) :]
     formatted = [
         {
             "event_id": e["event_id"],
@@ -1302,12 +1401,12 @@ async def _tool_get_file_history(
         }
         for e in edits
     ]
-    return [TextContent(type="text", text=json.dumps(formatted, indent=2, default=str))]
+    return _reply(formatted, arguments, WIDE_OUTPUT_CHARS, _HINT_FILE_HISTORY)
 
 
 async def _tool_get_stats(store: LonghandStore, arguments: dict[str, Any]) -> list[TextContent]:
-    stats = store.stats()
-    return [TextContent(type="text", text=json.dumps(stats, indent=2, default=str))]
+    stats = {**store.stats(), "data_dir": str(store.data_dir)}
+    return _reply(stats, arguments, WIDE_OUTPUT_CHARS, _HINT_RAISE)
 
 
 # ─── Proactive memory tools (v0.2) ─────────────────────────────────────
@@ -1434,7 +1533,7 @@ async def _tool_match_project(store: LonghandStore, arguments: dict[str, Any]) -
         }
         for m in matches
     ]
-    return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
+    return _reply(payload, arguments, 16000, _HINT_MATCH)
 
 
 async def _tool_find_episodes(store: LonghandStore, arguments: dict[str, Any]) -> list[TextContent]:
@@ -1459,7 +1558,7 @@ async def _tool_find_episodes(store: LonghandStore, arguments: dict[str, Any]) -
         min_confidence=min_conf if min_conf > 0 else None,
         limit=_limit(arguments.get("limit"), 20),
     )
-    return [TextContent(type="text", text=json.dumps(episodes, indent=2, default=str))]
+    return _reply(episodes, arguments, WIDE_OUTPUT_CHARS, _HINT_EPISODES)
 
 
 async def _tool_get_episode(store: LonghandStore, arguments: dict[str, Any]) -> list[TextContent]:
@@ -1502,7 +1601,7 @@ async def _tool_get_episode(store: LonghandStore, arguments: dict[str, Any]) -> 
             except Exception:
                 pass
 
-    return [TextContent(type="text", text=json.dumps(payload, indent=2, default=str))]
+    return _reply(payload, arguments, WIDE_OUTPUT_CHARS, _HINT_EPISODE)
 
 
 async def _tool_get_session_commits(
@@ -1510,7 +1609,7 @@ async def _tool_get_session_commits(
 ) -> list[TextContent]:
     full_id = _resolve_prefix(store, arguments["session_id"])
     if not full_id:
-        return [TextContent(type="text", text=f"No session matching: {arguments['session_id']}")]
+        return _no_session(arguments["session_id"])
     ops = store.sqlite.get_git_operations(
         session_id=full_id,
         operation_type=arguments.get("operation_type"),
@@ -1531,6 +1630,8 @@ async def _tool_find_commits(store: LonghandStore, arguments: dict[str, Any]) ->
     search_session_id = None
     if arguments.get("session_id"):
         search_session_id = _resolve_prefix(store, arguments["session_id"])
+        if search_session_id is None:
+            return _no_session(arguments["session_id"])
     ops = store.sqlite.search_git_operations(
         query=_query(arguments.get("query")),
         session_id=search_session_id,
@@ -1546,7 +1647,12 @@ async def _tool_list_projects(store: LonghandStore, arguments: dict[str, Any]) -
     # match mode absorbs the old match_project (fuzzy, with scored reasons).
     if arguments.get("match"):
         return await _tool_match_project(
-            store, {"query": arguments["match"], "top_k": arguments.get("limit", 5)}
+            store,
+            {
+                "query": arguments["match"],
+                "top_k": arguments.get("limit", 5),
+                "max_chars": arguments.get("max_chars"),
+            },
         )
 
     rows = store.sqlite.list_projects(
@@ -1555,10 +1661,9 @@ async def _tool_list_projects(store: LonghandStore, arguments: dict[str, Any]) -
         limit=_limit(arguments.get("limit"), 20),
     )
     if _bool(arguments.get("verbose"), False):
-        output = json.dumps(rows, indent=2, default=str)
-    else:
-        output = json.dumps([_format_project_compact(r) for r in rows], indent=2, default=str)
-    return [TextContent(type="text", text=_truncate_output(output, 16000, _HINT_PROJECTS))]
+        return _reply(rows, arguments, 16000, _HINT_PROJECTS)
+    compact = [_format_project_compact(r) for r in rows]
+    return _reply(compact, arguments, 16000, _HINT_PROJECTS)
 
 
 async def _tool_get_project_timeline(
@@ -1581,7 +1686,7 @@ async def _tool_get_project_timeline(
                 "outcome_summary": outcome["summary"] if outcome else None,
             }
         )
-    return [TextContent(type="text", text=json.dumps(enriched, indent=2, default=str))]
+    return _reply(enriched, arguments, 16000, _HINT_PROJECT_SESSIONS)
 
 
 async def _tool_reconcile(store: LonghandStore, arguments: dict[str, Any]) -> list[TextContent]:
@@ -1600,14 +1705,13 @@ async def _tool_reconcile(store: LonghandStore, arguments: dict[str, Any]) -> li
     report = run_reconcile(store, fix=fix)
     payload = report.to_dict()
     if not fix:
-        payload["hint"] = "pass fix=true to apply"
-    output = json.dumps(payload, indent=2, default=str)
-    return [TextContent(type="text", text=output)]
+        payload = {"hint": "pass fix=true to apply", **payload}
+    return _reply(payload, arguments, WIDE_OUTPUT_CHARS, _HINT_RAISE)
 
 
 async def _tool_list_plans(store: LonghandStore, arguments: dict[str, Any]) -> list[TextContent]:
     rows = store.sqlite.list_plans(limit=_limit(arguments.get("limit"), 50))
-    return [TextContent(type="text", text=json.dumps(rows, indent=2, default=str))]
+    return _reply(rows, arguments, WIDE_OUTPUT_CHARS, _HINT_PLANS)
 
 
 # Retired tool → the surviving call shape that replaces it. Through 0.13 the
