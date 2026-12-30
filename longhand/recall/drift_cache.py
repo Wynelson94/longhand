@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from longhand.analysis.project_inference import find_project_root_strict
+from longhand.private_dir import make_private_dir
 
 _CACHE_VERSION = 1
 _DRIFT_SCAN_LINE_LIMIT = 20_000
@@ -109,7 +110,7 @@ class DriftCache:
         """Atomic write: tempfile + rename. No-op if nothing changed."""
         if not self._dirty:
             return
-        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        make_private_dir(self.cache_path.parent)
         payload = {
             "version": _CACHE_VERSION,
             "entries": {k: v.to_dict() for k, v in self._entries.items()},

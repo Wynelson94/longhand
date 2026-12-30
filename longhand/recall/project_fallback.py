@@ -30,6 +30,7 @@ from typing import Any, Literal
 
 from longhand.analysis.project_inference import infer_project
 from longhand.parser import JSONLParser, discover_sessions
+from longhand.private_dir import make_private_dir
 from longhand.storage.store import LonghandStore
 
 # Cap to prevent pathological first-run cost. Users with more un-indexed
@@ -171,7 +172,7 @@ def _spawn_detached(
     try:
         data_dir = data_dir.absolute()
         logs_dir = data_dir / "logs"
-        logs_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(logs_dir)
         today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         log_file = logs_dir / f"{log_prefix}-{today}.log"
 
@@ -319,7 +320,7 @@ def spawn_ingest_retry(data_dir: Path, command: RetryCommand, transcript: Path) 
         data_dir = Path(data_dir).absolute()
         transcript = Path(transcript).absolute()
         marker = _retry_marker(data_dir, command, transcript)
-        marker.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(marker.parent)
         if not _claim_retry_marker(marker):
             return "waiting"
         argv = [

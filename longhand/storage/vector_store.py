@@ -21,6 +21,7 @@ from chromadb.config import Settings
 # re-export is invisible to mypy — hence the targeted ignore.
 from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2  # type: ignore[attr-defined]
 
+from longhand.private_dir import make_private_dir
 from longhand.types import Event, EventType
 
 # Limit embedded text length to keep Chroma performant.
@@ -44,7 +45,7 @@ class VectorStore:
 
     def __init__(self, persist_dir: str | Path):
         self.persist_dir = Path(persist_dir)
-        self.persist_dir.mkdir(parents=True, exist_ok=True)
+        make_private_dir(self.persist_dir)
 
         # Silence Chroma telemetry
         os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from longhand.private_dir import make_private_dir
 from longhand.storage.migrations import apply_migrations
 from longhand.timeutil import utcnow
 from longhand.types import Event, EventType, Session
@@ -112,7 +113,7 @@ class SQLiteStore:
 
     def __init__(self, db_path: str | Path):
         self.db_path = Path(db_path)
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        make_private_dir(self.db_path.parent)
         self._init_schema()
 
     def _init_schema(self) -> None:

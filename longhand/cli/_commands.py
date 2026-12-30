@@ -42,6 +42,7 @@ from longhand.codex import (
     DEFAULT_SESSION_LIMIT,
 )
 from longhand.parser import JSONLParser, discover_sessions
+from longhand.private_dir import make_private_dir
 from longhand.recall import recall as recall_pipeline
 from longhand.replay import ReplayEngine
 from longhand.setup_commands import (
@@ -1692,7 +1693,7 @@ def config(
             except ValueError:
                 current[namespace][key] = value_str
 
-        config_path.parent.mkdir(parents=True, exist_ok=True)
+        make_private_dir(config_path.parent)
         config_path.write_text(_json.dumps(current, indent=2) + "\n", encoding="utf-8")
         console.print(f"[green]Set {key_path} = {current[namespace][key]}[/green]")
         return

@@ -9,6 +9,7 @@ on the machine never leak into the assertions.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -53,6 +54,10 @@ def _commit_file(repo: GitRepo, name: str, text: str, message: str) -> None:
         "http://x",
         "https://host/with space",
         "git://host/r",
+        "https://user:tok@github.com/o/r.git",
+        "https://ghp_abc@github.com/o/r.git",
+        "https://user:p@ss@github.com/o/r.git",
+        "ssh://git:pw@host/r",
     ],
 )
 def test_validate_remote_rejects(bad: str) -> None:
@@ -110,6 +115,7 @@ def test_github_owner_repo_is_none_elsewhere(remote: str) -> None:
 def test_redact_remote_masks_url_userinfo_only() -> None:
     assert redact_remote("https://user:tok@github.com/o/r.git") == "https://***@github.com/o/r.git"
     assert redact_remote("https://ghp_abc@github.com/o/r.git") == "https://***@github.com/o/r.git"
+    assert redact_remote("https://u:p@ss@github.com/o/r.git") == "https://***@github.com/o/r.git"
     assert redact_remote("https://github.com/o/r.git") == "https://github.com/o/r.git"
     assert redact_remote("git@github.com:o/r.git") == "git@github.com:o/r.git"
 
@@ -357,3 +363,27 @@ def test_unpushed_commits_counts_local_commits(tmp_path: Path, bare_remote: Path
     assert a.unpushed_commits() == 1
     b = GitRepo.clone(str(bare_remote), tmp_path / "b")
     assert b.unpushed_commits() == 0
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX modes")
+@pytest.mark.parametrize("how", ["init", "clone", "adopt"])
+def test_clone_directory_is_owner_only(tmp_path: Path, bare_remote: Path, how: str) -> None:
+    path = tmp_path / "elsewhere"
+    previous = os.umask(0o022)
+    try:
+        if how == "clone":
+            GitRepo.clone(str(bare_remote), path)
+        else:
+            repo = GitRepo.init(path, str(bare_remote))
+            if how == "adopt":
+                path.chmod(0o755)
+                repo.configure()
+    finally:
+        os.umask(previous)
+    assert path.stat().st_mode & 0o777 == 0o700
+
+
+def test_a_failed_clone_leaves_no_directory_behind(tmp_path: Path, bare_remote: Path) -> None:
+    with pytest.raises(GitError):
+        GitRepo.clone(str(tmp_path / "missing.git"), tmp_path / "clone")
+    assert not (tmp_path / "clone").exists()

@@ -45,6 +45,7 @@ from longhand.backup.merge import (
     recover_interrupted,
 )
 from longhand.backup.state import BackupState, changed_sessions, session_marks
+from longhand.private_dir import make_private_dir
 from longhand.timeutil import utcnow
 
 if TYPE_CHECKING:
@@ -164,7 +165,7 @@ class BackupConfig:
             "path": self.path,
             "auto": self.auto,
         }
-        data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(data_dir)
         config_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
     def repo_path(self, data_dir: Path) -> Path:
@@ -668,7 +669,7 @@ def log_line(data_dir: Path, message: str) -> None:
     """Append one timestamped line to ``logs/backup.log``. Never raises."""
     try:
         logs = data_dir / "logs"
-        logs.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_dir(logs)
         stamp = utcnow().isoformat(timespec="seconds")
         with (logs / LOG_FILENAME).open("a", encoding="utf-8") as fh:
             fh.write(f"{stamp} {message}\n")

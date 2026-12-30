@@ -14,7 +14,10 @@ import os
 import re
 import shutil
 import subprocess
+from contextlib import suppress
 from pathlib import Path
+
+from longhand.private_dir import make_private_dir, tighten_dir
 
 DEFAULT_BRANCH = "main"
 # As a gitattributes rule: every file, no line-ending conversion.
@@ -29,7 +32,7 @@ _GH_TIMEOUT_SECONDS = 60
 
 _URL_RE = re.compile(r"^(?:https|ssh|file)://\S+$")
 _SCP_RE = re.compile(r"^[\w.-]+@[\w.-]+:\S+$")
-_USERINFO_RE = re.compile(r"://[^/@\s]+@")
+_USERINFO_RE = re.compile(r"://[^/\s]+@")  # greedy: a password may itself hold an @
 _GITHUB_RE = re.compile(
     r"^(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
     r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?$"
@@ -63,6 +66,14 @@ def validate_remote(remote: str) -> str:
         raise ValueError("remote may not start with '-'")
     if "::" in remote:
         raise ValueError("remote transport helpers (ext::, …) are not allowed")
+    # ssh://git@host needs its user name; an https one may be a token on its own.
+    login = _USERINFO_RE.search(remote) if _URL_RE.match(remote) else None
+    if login and (not remote.startswith("ssh://") or ":" in login.group(0)[3:]):
+        raise ValueError(
+            "a remote may not contain a password or token, because it would be saved in "
+            "plain text. Remove everything between :// and @, then let git's credential "
+            "helper sign you in (gh auth setup-git does this for GitHub), or use SSH"
+        )
     if _URL_RE.match(remote) or _SCP_RE.match(remote) or Path(remote).is_absolute():
         return remote
     raise ValueError(
@@ -167,7 +178,8 @@ class GitRepo:
     @classmethod
     def init(cls, path: Path, remote: str, *, git: str | None = None) -> GitRepo:
         repo = cls(path, git=git)
-        repo.path.mkdir(parents=True, exist_ok=True)
+        make_private_dir(repo.path)
+        tighten_dir(repo.path)
         repo.run("init", "-q")
         repo.run("symbolic-ref", "HEAD", f"refs/heads/{DEFAULT_BRANCH}")
         repo.run("remote", "add", "origin", "--", remote)
@@ -177,12 +189,20 @@ class GitRepo:
     @classmethod
     def clone(cls, remote: str, path: Path, *, git: str | None = None) -> GitRepo:
         repo = cls(path, git=git)
-        repo.path.parent.mkdir(parents=True, exist_ok=True)
+        # Private before anything is in it: git would create it under the umask.
+        existed = repo.path.is_dir()
+        make_private_dir(repo.path)
+        tighten_dir(repo.path)
         # Configured before the first checkout: by then a global core.autocrlf
         # (Git for Windows sets it) would already have rewritten every line ending.
-        _run_git(
-            [repo.git, *_EXT_GUARD, "clone", "-q", "--no-checkout", "--", remote, str(repo.path)]
-        )
+        clone_args = ("clone", "-q", "--no-checkout", "--", remote, str(repo.path))
+        try:
+            _run_git([repo.git, *_EXT_GUARD, *clone_args])
+        except GitError:
+            if not existed:
+                with suppress(OSError):
+                    repo.path.rmdir()
+            raise
         repo.configure()
         if repo.head() is not None:
             repo.run("reset", "-q", "--hard")
@@ -210,6 +230,7 @@ class GitRepo:
             attributes.write_bytes(f"{rules}{NO_EOL_CONVERSION}\n".encode())
         self.run("config", "commit.gpgsign", "false")
         self._ensure_identity()
+        tighten_dir(self.path)  # an adopted clone may predate this
 
     def _ensure_identity(self) -> None:
         if self.run("config", "user.email", check=False).stdout.strip():
