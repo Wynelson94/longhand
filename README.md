@@ -42,6 +42,14 @@ longhand demo         # sandboxed; cleans up afterwards (pass --keep to explore)
 
 Your database needs nothing. Migrations are automatic and a 0.11+ store opens on any later 1.x — that's Promise 2, and there's a real 0.11-schema fixture in the test suite proving it.
 
+**Upgrading to 1.4.0?** Nothing removed, and your index needs no rebuild. Recall by time phrase ("yesterday", "last week") works again, and `restore` never replaces what is already in your store. Three things to do once, if they apply to you:
+
+- **You use Codex:** run `longhand analyze --all` to repair threads semantic search could not see.
+- **You turned on `redact.enabled`:** run `longhand redact --apply` to mask commit messages stored before this release.
+- **Your backup remote has a login in its URL:** run `longhand backup init` again with the clean URL, then revoke that token.
+
+If you call the MCP tools yourself, `max_chars: 0` now means the tool's default cap, not unlimited.
+
 **Upgrading to 1.3.0?** Nothing removed, and nothing changes until you ask for it. One new, opt-in capability: `longhand backup` writes every session's verbatim transcript to a private git repository you own (secret-shaped strings masked in the copy only), and `longhand restore` rebuilds the archive on a new machine from it. It stays off until `backup init` has shown you exactly what would be uploaded and you have typed `yes`. See [Backup](#backup) below and [docs/backup.md](https://github.com/Wynelson94/longhand/blob/main/docs/backup.md).
 
 **Upgrading to 1.2.x?** No removals, just fixes worth knowing about:
@@ -95,7 +103,7 @@ longhand analyze --all           # fill in episodes + segments + project/session
 
 `search`, timelines, file history, and commit lookup all work immediately after `--skip-analysis` — every event is embedded regardless of this flag. `recall`'s episode/segment narrative and `recall_project_status` need the `analyze --all` pass to have data to draw on. Typical throughput on an M-class Mac is ~1–2 sessions/sec for full analysis.
 
-> *Status: v1.3.2 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 941 tests in the suite.*
+> *Status: v1.4.0 — stable, daily-driver tested, security-audited (zero critical findings), on PyPI, available as a Claude Code plugin. Validated against 1,045 real sessions (1,039 Claude Code, 6 Codex) across 59 inferred projects (measured 2026-11-22). 941 tests in the suite.*
 
 **Full docs:** [Longhand Wiki](https://github.com/Wynelson94/longhand/wiki) — getting started, CLI reference, MCP tools reference, architecture, and troubleshooting.
 
@@ -139,7 +147,7 @@ The "memory crisis" in AI was an artificial constraint. Storage is solved. SQLit
 
 Longhand pins `chromadb<1.0` for **every** Python version, not just 3.14. The pin originated with chromadb's newer Rust bindings segfaulting on 3.14 ([#4](https://github.com/Wynelson94/longhand/issues/4), now closed), and it stays until a 1.x chromadb is verified across the whole matrix.
 
-**Windows is not supported. Use WSL2.** A `windows-latest × py3.12` leg runs on every PR, but it's a non-blocking `continue-on-error` step. The 18 core tests that failed there through 1.3.2 were fixed after that release ([#112](https://github.com/Wynelson94/longhand/issues/112)), and the suite now passes on Windows, with some tests skipped. That is evidence, not support: the author does not run Longhand on Windows. The job also shows green in GitHub's UI whether or not its tests pass, so read the pytest summary in its log, not the check mark. **Linux (3.10–3.14) is the only platform CI actually gates**; there is no macOS leg. macOS is the author's daily-driver OS and where it's validated by hand (see Stats), but it isn't independently verified in CI.
+**Windows is not supported. Use WSL2.** A `windows-latest × py3.12` leg runs on every PR, but it's a non-blocking `continue-on-error` step. The 18 core tests that failed there through 1.3.2 were fixed in 1.4.0 ([#112](https://github.com/Wynelson94/longhand/issues/112)), and the suite now passes on Windows, with some tests skipped. That is evidence, not support: the author does not run Longhand on Windows. The job also shows green in GitHub's UI whether or not its tests pass, so read the pytest summary in its log, not the check mark. **Linux (3.10–3.14) is the only platform CI actually gates**; there is no macOS leg. macOS is the author's daily-driver OS and where it's validated by hand (see Stats), but it isn't independently verified in CI.
 
 One thing is macOS-specific regardless of the CI matrix: `schedule install-reconciler` installs a launchd job and is a no-op elsewhere (use cron/systemd-user on Linux; on Windows, use WSL2). `mcp install` writes Claude Desktop's config wherever that app keeps it: `~/Library/Application Support/Claude` on macOS, `%APPDATA%\Claude` on Windows (or the packaged app's private copy of it), and `~/.config/Claude` on Linux. On Windows and Linux it writes nothing if Claude Desktop isn't there. Only the macOS path has been tried against a real install. Wiring a Windows Claude Desktop to a WSL2 install would mean hand-editing its config to launch Longhand through `wsl.exe`, which is untested.
 

@@ -9,20 +9,117 @@ commits and tag annotations of those releases.
 
 ---
 
-## [Unreleased]
+## [1.4.0] — 2026-12-30
+
+Fresh installs work again, recall finds work by time phrase, `restore` can no
+longer skip or overwrite sessions, and secrets are masked in more places. MCP
+tools all cap their output, and `search` can look past the current project.
+
+### Upgrading
+
+- If you use Codex, run `longhand analyze --all` once. It repairs threads that
+  semantic search could not see (#97).
+- If you use `redact.enabled`, run `longhand redact --apply` once to mask
+  commit messages stored before this release (#110).
+- If a backup remote was saved with a login in its URL, run `backup init`
+  again with the clean URL, then revoke that token (#117).
+- MCP callers that passed `max_chars: 0` to get everything now get the tool's
+  default cap. The most you can ask for is 200,000.
+
+### Added
+
+- `search` takes `auto_scope: false` to search every project. The hint it
+  printed before named a fix that did not work. Closes #102. (#148)
+- Every MCP tool accepts `max_chars` and has a default cap. `replay_file`
+  returns a long file in parts and gives the `next_offset` to continue from,
+  and `get_file_history` takes a `limit` that keeps the newest edits. Closes
+  #103. (#148)
+- `get_stats` returns `data_dir`, as its description says. Closes #106. (#148)
+
+### Changed
+
+- An unknown session id is reported by `search`, `find_commits`,
+  `get_file_history` and `longhand search --session`. They used to drop the
+  filter and return results from every session. (#147, #148)
+- `config --set` refuses a config file with broken JSON instead of replacing
+  the whole file. (#147)
+- `restore` reads the whole backup every time, so a repeat restore is slower
+  than before. (#145)
 
 ### Fixed
+
+- **A fresh install crashed as soon as it embedded anything**, including
+  `longhand demo`. `tokenizers` 1.0 removed a call that Chroma 0.x uses, so
+  Longhand now requires `tokenizers<1.0`. Installs that already had an older
+  `tokenizers` were not affected. (#143)
+
+**Recall and search**
 
 - **"Yesterday", "last week" and other time phrases dropped valid matches.**
   Recall passed ISO dates to Chroma's range filters, which accept only
   numbers; the error was swallowed and the search came back empty. The window
   is now applied to Chroma's results, so existing indexes work without a
   re-index. "Yesterday" also runs to local midnight instead of stopping 24
-  hours ago. Closes #150. (thanks @joinwell52-AI for the question that found
-  this and #151)
+  hours ago. Closes #150. (#152, thanks @joinwell52-AI for the question that
+  found this and #151)
 - **Recall's "Found it" line could name the wrong project.** It showed the
   query's best project match; it now shows the project the result came from,
-  and the other candidates are labeled too. Closes #151.
+  and the other candidates are labeled too. Closes #151. (#152)
+- **`analyze` could hide a Codex thread from semantic search for good.** If it
+  reached a thread before the finalizer did, it marked the thread done without
+  indexing its messages. It now indexes them first. Closes #97. (#149)
+- **The staleness notice missed sessions that grew.** `search` and
+  `list_sessions` flagged only sessions that had never been indexed. Closes
+  #129. (#149)
+- **Older sessions could not be found by prefix.** `timeline`, `replay`,
+  `export`, `status --session` and `search --session` looked only at the
+  newest 1,000. Closes #104. (#147)
+
+**Backup and restore**
+
+- **`restore` could skip lost sessions or overwrite verbatim text with the
+  masked copy.** It trusted `backup-state.json`. It now looks at the store,
+  imports what is missing, and never replaces a row. Closes #135. (#145)
+- **A refused backup was silent.** A missing or re-pointed clone now shows in
+  `doctor` as the last error. Closes #134. (#145)
+- A busy backup lock prints one line instead of a traceback, and clones keep
+  their line endings whatever your git config says. Closes #133, #122. (#145)
+- `backup --no-push` stays offline, long paths print on one line, and the
+  restore hint names the real remote. Closes #119, #123. (#147)
+
+**Privacy**
+
+- **`redact.enabled` did not mask git commit messages.** It now does, for
+  Claude Code and Codex sessions. Closes #110. (#146)
+- **A backup remote could hold a login.** `backup init` and `restore --from`
+  refuse a URL like `https://user:token@…`, which used to be saved to disk.
+  Closes #117. (#146)
+- **Some folders could be readable by other users.** The data directory and
+  backup clones are now owner-only however they are created, and opening the
+  store tightens an existing `~/.longhand`. This does not apply on Windows.
+  Closes #99, #121. (#146)
+- Background workers, MCP servers and `demo` no longer check PyPI for updates.
+  Closes #101, #136. (#144)
+
+**Setup and platforms**
+
+- `config --edit` opens the file in `$EDITOR`, and config commands use the
+  selected data directory. Closes #96. (#143, #147)
+- `doctor` recognizes a Longhand server that comes from the plugin or a
+  project's `.mcp.json`. Closes #100. (#147)
+- `mcp install` uses Claude Desktop's own folder on Windows and Linux, and
+  writes nothing if the app is not there. Neither has been tried against the
+  real app. Closes #105. (#147)
+- The 18 tests that failed on Windows pass: hook detection, config paths,
+  UTF-8 exports and demo cleanup. Windows is still not a supported platform.
+  Closes #112. (#143)
+
+### Internal
+
+- The docs checks cover the plugin README and `plugin.json`, and
+  `scripts/check_docs_surface.py` can check a clone of the wiki. Closes #107.
+  (#148)
+- README and the repo docs got an accuracy pass (#142, #153).
 
 ---
 
