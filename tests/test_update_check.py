@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
@@ -199,6 +201,54 @@ def test_hook_entry_point_never_schedules_update_check(monkeypatch, tmp_path):
     monkeypatch.setattr(update_check, "after_command", lambda *a, **k: calls.append(1))
     runner.invoke(app, ["ingest-session", str(tmp_path / "missing.jsonl")])
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("args", "target"),
+    [
+        (["mcp-server"], "longhand.cli._commands._run_mcp_server"),
+        (["mcp", "serve"], "longhand.cli._commands._run_mcp_server"),
+        (["shared-mcp"], "longhand.lightweight_mcp.mcp.run"),
+        (["demo"], "longhand.demo.run_demo"),
+    ],
+)
+def test_server_and_demo_skip_update_check(enabled, args, target):
+    # Stub only the long-running work. Typer must still dispatch and close the command.
+    with patch(target) as work, patch.object(update_check, "after_command") as after:
+        result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    work.assert_called_once()
+    after.assert_not_called()
+    assert not (enabled / "update-check.json").exists()
+
+
+@pytest.mark.parametrize("parent_setting", [None, "0"])
+def test_only_background_ingest_opts_out(enabled, monkeypatch, temp_store, parent_setting):
+    """A recall miss can launch ingest from a hook. Manual ingest still checks."""
+    from longhand.recall.project_fallback import trigger_background_ingest
+
+    key = "LONGHAND_NO_UPDATE_CHECK"
+    if parent_setting is not None:
+        monkeypatch.setenv(key, parent_setting)
+    with patch("subprocess.Popen") as spawn:
+        assert trigger_background_ingest(temp_store)
+    child = spawn.call_args.kwargs["env"]
+    assert child["LONGHAND_DATA_DIR"] == str(temp_store.data_dir.absolute())
+    assert child[key] == "1"
+    assert os.environ.get(key) == parent_setting
+
+    # Replay the child command against an empty directory without forking or using PyPI.
+    empty = enabled / "empty"
+    empty.mkdir(parents=True)
+    args = ["ingest", str(empty)]
+    child_env = {key: child[key], "LONGHAND_DATA_DIR": child["LONGHAND_DATA_DIR"]}
+    with patch.object(update_check, "refresh") as refresh:
+        result = runner.invoke(app, args, env=child_env)
+        assert result.exit_code == 0, result.output
+        refresh.assert_not_called()
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        refresh.assert_called_once()
 
 
 def test_interactive_command_schedules_update_check(monkeypatch, tmp_path):
