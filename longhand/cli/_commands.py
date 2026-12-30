@@ -1249,6 +1249,8 @@ def analyze(
         total_episodes = 0
 
         fallback_used = 0
+        embedded_sessions = 0
+        stages = store.sqlite.analysis_stages()
         for sess_row in sessions:
             try:
                 transcript_path = sess_row["transcript_path"]
@@ -1269,6 +1271,15 @@ def analyze(
                         continue
                     session_obj, events = loaded
                     fallback_used += 1
+                # analyze_session stamps 'analyzed', which tells the Codex
+                # finalizer and reconcile that the full pipeline ran. Make that
+                # true for a session whose events were never embedded. The
+                # vector check finds threads 1.3.2 and older stamped too early (#97).
+                sid = sess_row["session_id"]
+                if stages.get(transcript_path) in ("archived", "pending") or (
+                    sid.startswith("codex:") and not store.vectors.has_events(sid)
+                ):
+                    embedded_sessions += bool(store.vectors.add_events(events))
                 result = store.analyze_session(session_obj, events)
                 total_episodes += result.get("episodes", 0)
                 analyzed += 1
@@ -1284,6 +1295,11 @@ def analyze(
             f"[bold]{total_episodes}[/bold] episodes "
             f"([dim]{errors} errors; {fallback_used} rebuilt from the events table[/dim])"
         )
+        if embedded_sessions:
+            console.print(
+                f"Embedded the events of [bold]{embedded_sessions}[/bold] session(s) that "
+                "semantic search could not see."
+            )
 
         # A full re-analysis can shift episode boundaries, leaving stale
         # embeddings under old episode_ids. Clear and rebuild the collection

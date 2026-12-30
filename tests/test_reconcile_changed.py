@@ -28,6 +28,7 @@ from typer.testing import CliRunner
 from longhand import mcp_server
 from longhand.cli import app
 from longhand.parser import JSONLParser
+from longhand.recall import recall_pipeline
 from longhand.recall import reconcile as reconcile_mod
 from longhand.recall.reconcile import run_reconcile
 from longhand.setup_commands import ingest_live_tail
@@ -257,3 +258,67 @@ def test_cli_reconcile_reports_changed_and_settling(temp_store, tmp_path, monkey
     assert "Re-ingested 1" in fixed.stdout
     assert "late reply in cli-quiet" in _assistant_texts(temp_store, "cli-quiet")
     assert "late reply in cli-active" not in _assistant_texts(temp_store, "cli-active")
+
+
+# ─── The staleness banner sees the same thing (#129) ──────────────────────────
+
+
+@pytest.fixture
+def banner(temp_store, transcript, monkeypatch):
+    monkeypatch.setattr(recall_pipeline, "discover_sessions", lambda *a, **kw: [transcript])
+
+    def _banner() -> str | None:
+        project = _project_id(temp_store, transcript)
+        assert project is not None
+        found = recall_pipeline.staleness_banner(temp_store, project, CWD)
+        return found["stale_reason"] if found else None
+
+    return _banner
+
+
+def test_banner_reports_a_quiet_transcript_that_grew_until_reconcile_heals_it(
+    temp_store, transcript, banner
+):
+    _full_ingest(temp_store, transcript)
+    _backdate(transcript, QUIET)
+    assert banner() is None
+
+    _append(transcript, _turn(2, "a turn no hook captured"))
+    assert banner() is None, "still being written: its own hooks are coming"
+
+    _backdate(transcript, QUIET)
+    assert banner() == (
+        "1 indexed session has newer turns on disk — "
+        "call the `reconcile` tool with fix=true to catch up"
+    )
+    payload = json.loads(
+        asyncio.run(mcp_server._tool_list_sessions(temp_store, {"project": "test-project"}))[0].text
+    )
+    assert payload["stale"] is True
+
+    assert run_reconcile(temp_store, fix=True).ingested == 1
+    assert banner() is None, "the remedy the banner names must clear it"
+
+
+def test_banner_is_quiet_about_a_file_reconcile_cannot_ingest(
+    temp_store, transcript, banner, monkeypatch
+):
+    _full_ingest(temp_store, transcript)
+    _append(transcript, _turn(2, "one turn too many"))
+    _backdate(transcript, QUIET)
+    monkeypatch.setattr("longhand.parser.MAX_FILE_SIZE_BYTES", 10)
+    assert banner() is None
+
+
+def test_banner_counts_missing_and_grown_sessions_separately(
+    temp_store, transcript, banner, tmp_path, monkeypatch
+):
+    _full_ingest(temp_store, transcript)
+    _append(transcript, _turn(2, "a turn no hook captured"))
+    _backdate(transcript, QUIET)
+    unseen = tmp_path / "unseen.jsonl"
+    _append(unseen, _turn(1, "never ingested", session_id="unseen"))
+    monkeypatch.setattr(recall_pipeline, "discover_sessions", lambda *a, **kw: [transcript, unseen])
+    assert "1 session on disk not yet indexed for this project and 1 indexed session has" in (
+        banner() or ""
+    )

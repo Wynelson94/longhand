@@ -13,6 +13,7 @@ Takes a fuzzy natural-language query and returns a RecallResult with:
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -694,25 +695,30 @@ def _detect_project_drift(
     project_id: str,
     canonical_path: str,
 ) -> dict[str, Any]:
-    """Check whether this project has transcripts on disk that aren't in the DB.
+    """Check whether this project has transcripts on disk that the DB is behind on.
 
-    Returns a dict with count/time fields and a `stale` flag. Stale is True only
-    when there are un-ingested JSONLs referencing this project — sessions
-    attributed to sibling projects don't trigger the flag (that's expected for
-    multi-project sessions).
+    Returns a dict with count/time fields and a `stale` flag. Stale is True when
+    `reconcile` has something to catch up: un-ingested JSONLs referencing this
+    project, or this project's own transcripts that grew after their last full
+    ingest and have gone quiet. Sessions attributed to sibling projects don't
+    trigger the flag (that's expected for multi-project sessions).
 
     Backed by a filesystem cache keyed on (transcript_path, mtime), so repeated
     calls are fast. The first call on a cold cache still walks every JSONL.
     """
     from datetime import datetime as _dt
 
+    from longhand.parser import MAX_FILE_SIZE_BYTES
     from longhand.recall.drift_cache import DriftCache, default_cache_path
+    from longhand.recall.reconcile import ingest_state
 
     # 1. Transcripts indexed for THIS project + the full set of ingested paths.
     try:
         with store.sqlite.connect() as conn:
             indexed_rows = conn.execute(
-                "SELECT transcript_path, ingested_at FROM sessions WHERE project_id = ?",
+                "SELECT s.transcript_path, s.ingested_at, l.file_size FROM sessions s "
+                "LEFT JOIN ingestion_log l ON l.transcript_path = s.transcript_path "
+                "WHERE s.project_id = ?",
                 (project_id,),
             ).fetchall()
             all_ingested = {
@@ -722,7 +728,7 @@ def _detect_project_drift(
         indexed_rows = []
         all_ingested = set()
 
-    indexed_for_this_project = {r[0] for r in indexed_rows}
+    indexed_for_this_project = {r[0]: r[2] for r in indexed_rows}  # path -> ingested size
     session_count_indexed = len(indexed_for_this_project)
 
     last_ingested_at_iso: str | None = None
@@ -738,18 +744,32 @@ def _detect_project_drift(
         target_resolved = None
 
     truly_missing: list[Path] = []  # not in any sessions row
+    changed: list[Path] = []  # ours, but grew since the last full ingest and now quiet
     cross_attributed: list[Path] = []  # ingested but mapped to a sibling
     max_mtime: float = 0.0
 
     if canonical_path:
         cache = DriftCache(default_cache_path(store.data_dir))
         on_disk = discover_sessions()
+        now = time.time()
         valid_paths = {str(p) for p in on_disk}
         cache.prune(valid_paths)
 
         for jsonl in on_disk:
             jsonl_str = str(jsonl)
             if jsonl_str in indexed_for_this_project:
+                try:
+                    st = jsonl.stat()
+                except OSError:
+                    continue
+                # Past the parser's cap, reconcile cannot re-ingest the file.
+                current = (
+                    indexed_for_this_project[jsonl_str] == st.st_size
+                    or st.st_size > MAX_FILE_SIZE_BYTES
+                )
+                if ingest_state(current, st, now) == "changed":
+                    changed.append(jsonl)
+                    max_mtime = max(max_mtime, st.st_mtime)
                 continue
             entry = cache.get_or_compute(jsonl)
             if entry is None or not entry.references(canonical_path, target_resolved):
@@ -780,14 +800,20 @@ def _detect_project_drift(
     if max_mtime > 0.0:
         last_transcript_mtime_iso = _dt.fromtimestamp(max_mtime, tz=timezone.utc).isoformat()
 
-    stale = len(truly_missing) > 0
+    stale = bool(truly_missing or changed)
     stale_reason: str | None = None
     if stale:
-        n = len(truly_missing)
-        plural = "session" if n == 1 else "sessions"
+        found = []
+        if truly_missing:
+            n = len(truly_missing)
+            plural = "session" if n == 1 else "sessions"
+            found.append(f"{n} {plural} on disk not yet indexed for this project")
+        if changed:
+            n = len(changed)
+            plural = "session has" if n == 1 else "sessions have"
+            found.append(f"{n} indexed {plural} newer turns on disk")
         stale_reason = (
-            f"{n} {plural} on disk not yet indexed for this project — "
-            f"call the `reconcile` tool with fix=true to catch up"
+            f"{' and '.join(found)} — call the `reconcile` tool with fix=true to catch up"
         )
 
     return {

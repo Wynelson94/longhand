@@ -785,3 +785,46 @@ def test_reconcile_cli_reports_codex_finalization(temp_store, tmp_path, monkeypa
     assert fixed.exit_code == 0, fixed.output
     assert "Finalized 1 Codex thread(s)" in fixed.output
     assert temp_store.sqlite.analysis_stages()[str(source)] == "analyzed"
+
+
+# ─── analyze and never-embedded threads (#97) ─────────────────────────────────
+
+
+@pytest.mark.parametrize("already_stamped", [False, True])
+@pytest.mark.parametrize("on_disk", [True, False])
+def test_analyze_embeds_a_codex_thread_the_finalizer_has_not_reached(
+    temp_store, tmp_path, already_stamped, on_disk
+):
+    """`analyzed` makes the finalizer skip a thread for good, so analyze must not
+    stamp it on one whose events were never embedded. `already_stamped` is a
+    thread the old code left that way."""
+    from typer.testing import CliRunner
+
+    from longhand.cli import app
+    from longhand.codex import CodexArchiveStore, scan_codex_sessions
+
+    source = tmp_path / "codex/sessions/rollout.jsonl"
+    write_rollout(source)
+    archive = CodexArchiveStore(temp_store.data_dir, sqlite=temp_store.sqlite)
+    assert sync_codex(archive, tmp_path / "codex")["ingested"] == 1
+    (session,) = temp_store.sqlite.list_sessions()
+    sid = session["session_id"]
+    assert not temp_store.vectors.has_events(sid)
+    if already_stamped:
+        temp_store.sqlite.set_analysis_stage(str(source), "analyzed")
+    if not on_disk:
+        source.unlink()
+
+    args = ["analyze", "--all", "--data-dir", str(temp_store.data_dir)]
+    result = CliRunner().invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    assert "Embedded the events of 1 session(s)" in result.output
+    assert temp_store.vectors.has_events(sid)
+    if on_disk:
+        done = scan_codex_sessions(
+            temp_store.sqlite, tmp_path / "codex", complete_stages=("analyzed",)
+        )
+        assert done.unchanged == [source]
+    # Once embedded, a later analyze leaves the events alone.
+    assert "Embedded the events" not in CliRunner().invoke(app, args).output
