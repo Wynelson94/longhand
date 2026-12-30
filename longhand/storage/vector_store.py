@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,21 @@ CHROMA_BATCH_SIZE = 500
 def _first_batch(rows: Any) -> list[Any]:
     """Unwrap Chroma's per-query result lists, which may be None or empty."""
     return rows[0] if rows else []
+
+
+def _parse_instant(stamp: Any) -> datetime:
+    """ISO timestamp to an aware datetime; naive values are read as UTC."""
+    # Python 3.10's fromisoformat does not accept a trailing "Z".
+    when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
+def _in_window(stamp: Any, start: datetime | None, end: datetime | None) -> bool:
+    try:
+        when = _parse_instant(stamp)
+    except ValueError:
+        return False
+    return (start is None or when >= start) and (end is None or when <= end)
 
 
 class VectorStore:
@@ -261,6 +277,50 @@ class VectorStore:
                 offset += CHROMA_BATCH_SIZE
         return changed
 
+    def _query_in_window(
+        self,
+        collection: Any,
+        query: str,
+        n_results: int,
+        where: dict[str, Any] | None,
+        time_key: str,
+        since: str | None,
+        until: str | None,
+    ) -> dict[str, Any]:
+        """Query `collection`, keeping only rows whose `time_key` is in the window.
+
+        The window can't go in `where`: Chroma's $gte/$lte accept only numbers,
+        and every existing index stores ISO strings (issue #150). So fetch the
+        nearest rows, filter here, and widen until there are `n_results`
+        matches or the collection is exhausted.
+        """
+        if not since and not until:
+            return collection.query(query_texts=[query], n_results=n_results, where=where)
+
+        start = _parse_instant(since) if since else None
+        end = _parse_instant(until) if until else None
+        total = collection.count()
+        if total == 0:
+            return {}
+        embeddings = self.embedding([query])
+        fetch = min(total, n_results * 4)
+        while True:
+            results = collection.query(query_embeddings=embeddings, n_results=fetch, where=where)
+            metadatas = _first_batch(results.get("metadatas"))
+            keep = [
+                i
+                for i, meta in enumerate(metadatas)
+                if _in_window((meta or {}).get(time_key), start, end)
+            ][:n_results]
+            # Fewer rows than asked for means `where` has nothing more to give.
+            if len(keep) == n_results or fetch >= total or len(metadatas) < fetch:
+                break
+            fetch = min(total, fetch * 4)
+        return {
+            key: [[_first_batch(results.get(key))[i] for i in keep]]
+            for key in ("ids", "documents", "metadatas", "distances")
+        }
+
     # ─── Sessions collection (v0.2 proactive memory) ───────────────────────
 
     def add_session_embedding(
@@ -290,10 +350,6 @@ class VectorStore:
         where_clauses: list[dict[str, Any]] = []
         if project_id:
             where_clauses.append({"project_id": project_id})
-        if since:
-            where_clauses.append({"started_at": {"$gte": since}})
-        if until:
-            where_clauses.append({"started_at": {"$lte": until}})
 
         where: dict[str, Any] | None = None
         if len(where_clauses) == 1:
@@ -302,10 +358,8 @@ class VectorStore:
             where = {"$and": where_clauses}
 
         try:
-            results = self.sessions_collection.query(
-                query_texts=[query],
-                n_results=n_results,
-                where=where,
+            results = self._query_in_window(
+                self.sessions_collection, query, n_results, where, "started_at", since, until
             )
         except Exception:
             return []
@@ -457,10 +511,6 @@ class VectorStore:
             where_clauses.append({"project_id": project_id})
         if segment_type:
             where_clauses.append({"segment_type": segment_type})
-        if since:
-            where_clauses.append({"started_at": {"$gte": since}})
-        if until:
-            where_clauses.append({"started_at": {"$lte": until}})
 
         where: dict[str, Any] | None = None
         if len(where_clauses) == 1:
@@ -469,10 +519,8 @@ class VectorStore:
             where = {"$and": where_clauses}
 
         try:
-            results = self.segments_collection.query(
-                query_texts=[query],
-                n_results=n_results,
-                where=where,
+            results = self._query_in_window(
+                self.segments_collection, query, n_results, where, "started_at", since, until
             )
         except Exception:
             return []
@@ -568,10 +616,6 @@ class VectorStore:
             where_clauses.append({"project_id": project_id})
         if has_fix is not None:
             where_clauses.append({"has_fix": has_fix})
-        if since:
-            where_clauses.append({"ended_at": {"$gte": since}})
-        if until:
-            where_clauses.append({"ended_at": {"$lte": until}})
 
         where: dict[str, Any] | None = None
         if len(where_clauses) == 1:
@@ -580,10 +624,8 @@ class VectorStore:
             where = {"$and": where_clauses}
 
         try:
-            results = self.episodes_collection.query(
-                query_texts=[query],
-                n_results=n_results,
-                where=where,
+            results = self._query_in_window(
+                self.episodes_collection, query, n_results, where, "ended_at", since, until
             )
         except Exception:
             return []

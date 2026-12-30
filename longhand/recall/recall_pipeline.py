@@ -500,7 +500,13 @@ def recall(
     # the runner-ups, say so. Ranking above is untouched.
     age_gap_note = _age_gap_note(episodes, now, time_scoped=since is not None or until is not None)
 
-    # 10. Build narrative
+    # 10. Build narrative. Each result is labeled with its own project, which
+    # is not always the query's best project match (issue #151).
+    project_names: dict[str, str] = {}
+    for pid in {item.get("project_id") for item in [*episodes, *segments]}:
+        project = store.sqlite.get_project(pid) if pid else None
+        if pid and project:
+            project_names[pid] = project["display_name"]
     narrative = build_narrative(
         query=query,
         project_matches=project_matches,
@@ -511,6 +517,7 @@ def recall(
         fallback_snippets=fallback_snippets if use_fallback else [],
         secondary_segments=secondary_segments,
         age_gap_note=age_gap_note,
+        project_names=project_names,
     )
 
     return RecallResult(

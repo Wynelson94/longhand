@@ -42,6 +42,16 @@ def _humanize_timestamp(iso: str | None) -> str:
         return iso[:10]
 
 
+def _project_label(item: dict[str, Any], project_names: dict[str, str]) -> str | None:
+    """Name of the project an episode or segment belongs to, if known."""
+    return project_names.get(item.get("project_id") or "")
+
+
+def _project_suffix(item: dict[str, Any], project_names: dict[str, str]) -> str:
+    label = _project_label(item, project_names)
+    return f" · {label}" if label else ""
+
+
 def build_narrative(
     query: str,
     project_matches: list[ProjectMatch],
@@ -52,15 +62,24 @@ def build_narrative(
     fallback_snippets: list[dict[str, Any]] | None = None,
     secondary_segments: list[dict[str, Any]] | None = None,
     age_gap_note: str | None = None,
+    project_names: dict[str, str] | None = None,
 ) -> str:
-    """Produce a markdown narrative from the recall results."""
+    """Produce a markdown narrative from the recall results.
+
+    `project_names` maps project_id to display name, so each result is labeled
+    with the project it came from rather than the query's best project match.
+    """
+    project_names = {
+        **{pm.project_id: pm.display_name for pm in project_matches},
+        **(project_names or {}),
+    }
     lines: list[str] = []
 
     lines.append(f"**You asked:** _{query.strip()}_\n")
 
     # If segments are the primary result, render segment narrative
     if segments:
-        return _build_segment_narrative(lines, query, project_matches, segments)
+        return _build_segment_narrative(lines, query, project_names, segments)
 
     # If fallback snippets are the primary result, render fallback narrative
     if fallback_snippets:
@@ -79,9 +98,7 @@ def build_narrative(
     top = episodes[0]
 
     # Header
-    project_name = "unknown project"
-    if project_matches:
-        project_name = project_matches[0].display_name
+    project_name = _project_label(top, project_names) or "unknown project"
 
     when = _humanize_timestamp(top.get("started_at"))
     session_short = (top.get("session_id") or "")[:8]
@@ -143,7 +160,7 @@ def build_narrative(
         for ep in episodes[1:4]:
             ep_when = _humanize_timestamp(ep.get("started_at"))
             summary = (ep.get("problem_description") or "")[:100]
-            lines.append(f"- {ep_when}: {summary}")
+            lines.append(f"- {ep_when}{_project_suffix(ep, project_names)}: {summary}")
 
     # Secondary matches in other sessions — recall used to drop these silently
     # when episodes won the primary slot, leaving the user unaware of weaker
@@ -155,7 +172,8 @@ def build_narrative(
             seg_short = (seg.get("session_id") or "")[:8]
             seg_when = _humanize_timestamp(seg.get("started_at"))
             seg_topic = (seg.get("topic") or seg.get("summary") or "")[:120].replace("\n", " ")
-            lines.append(f"- session `{seg_short}` ({seg_when}): {seg_topic}")
+            seg_project = _project_suffix(seg, project_names)
+            lines.append(f"- session `{seg_short}` ({seg_when}{seg_project}): {seg_topic}")
         lines.append(
             f'[Use `search(session_id="<session>", query="{query[:50]}", context_events=5)` '
             "to read full context.]"
@@ -167,16 +185,14 @@ def build_narrative(
 def _build_segment_narrative(
     lines: list[str],
     query: str,
-    project_matches: list[ProjectMatch],
+    project_names: dict[str, str],
     segments: list[dict[str, Any]],
 ) -> str:
     """Build a narrative from conversation segment results."""
     top = segments[0]
 
     # Header
-    project_name = "unknown project"
-    if project_matches:
-        project_name = project_matches[0].display_name
+    project_name = _project_label(top, project_names) or "unknown project"
     when = _humanize_timestamp(top.get("started_at"))
     session_short = (top.get("session_id") or "")[:8]
 
@@ -224,7 +240,8 @@ def _build_segment_narrative(
             seg_short = (seg.get("session_id") or "")[:8]
             seg_when = _humanize_timestamp(seg.get("started_at"))
             seg_topic = (seg.get("topic") or "")[:80]
-            lines.append(f"- session `{seg_short}` ({seg_when}): {seg_topic}")
+            seg_project = _project_suffix(seg, project_names)
+            lines.append(f"- session `{seg_short}` ({seg_when}{seg_project}): {seg_topic}")
 
     return "\n".join(lines)
 

@@ -9,6 +9,23 @@ commits and tag annotations of those releases.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **"Yesterday", "last week" and other time phrases dropped valid matches.**
+  Recall passed ISO dates to Chroma's range filters, which accept only
+  numbers; the error was swallowed and the search came back empty. The window
+  is now applied to Chroma's results, so existing indexes work without a
+  re-index. "Yesterday" also runs to local midnight instead of stopping 24
+  hours ago. Closes #150. (thanks @joinwell52-AI for the question that found
+  this and #151)
+- **Recall's "Found it" line could name the wrong project.** It showed the
+  query's best project match; it now shows the project the result came from,
+  and the other candidates are labeled too. Closes #151.
+
+---
+
 ## [1.3.2] — 2026-11-22
 
 Two fixes from outside contributors: an index rebuild keeps Longhand's CPU
