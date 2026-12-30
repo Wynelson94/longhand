@@ -250,6 +250,10 @@ def mask_line(raw_json: str) -> tuple[str, dict[str, int]]:
 # ─── Parts ────────────────────────────────────────────────────────────────────
 
 
+class LineTooLargeError(ValueError):
+    """One transcript line is bigger than any file the remote accepts."""
+
+
 @dataclass
 class WrittenFiles:
     parts: list[str]
@@ -268,11 +272,14 @@ def write_session_files(
     base_name: str,
     *,
     part_bytes: int = PART_BYTES_DEFAULT,
+    max_file_bytes: int | None = None,
 ) -> WrittenFiles:
     """Write lines as ``<base>.jsonl``, or ``<base>.part-NNNN.jsonl`` parts.
 
     A part is closed on a line boundary when the next line would push it past
     ``part_bytes``; a single line longer than that becomes a part of its own.
+    Lines are never cut, so one over ``max_file_bytes`` (the largest file the
+    remote accepts) raises ``LineTooLargeError``.
     Bytes are UTF-8 with ``\\n`` line ends on every platform; the sha256 covers
     the concatenation of every part. Stale ``<base>*.jsonl`` files in
     ``dest_dir`` are removed first.
@@ -296,6 +303,11 @@ def write_session_files(
     try:
         for line in lines:
             data = line.encode("utf-8") + b"\n"
+            if max_file_bytes is not None and len(data) > max_file_bytes:
+                raise LineTooLargeError(
+                    f"one transcript line is {len(data):,} bytes, and GitHub refuses files over "
+                    f"{max_file_bytes:,}; the session was not exported (the local store keeps it)"
+                )
             if handle is None or (part_size > 0 and part_size + len(data) > part_bytes):
                 if handle is not None:
                     handle.close()
@@ -379,6 +391,7 @@ def export_session(
     *,
     part_bytes: int = PART_BYTES_DEFAULT,
     mask: bool = True,
+    max_file_bytes: int | None = None,
 ) -> SessionExport:
     """Write one session's transcript parts and ``session.json`` under ``dest_root``."""
     session_id = str(row["session_id"])
@@ -398,7 +411,9 @@ def export_session(
                     mask_counts[name] = mask_counts.get(name, 0) + n
             yield raw
 
-    files = write_session_files(_lines(), session_dir, base_name, part_bytes=part_bytes)
+    files = write_session_files(
+        _lines(), session_dir, base_name, part_bytes=part_bytes, max_file_bytes=max_file_bytes
+    )
     meta: dict[str, Any] = {
         "format": BACKUP_FORMAT,
         "longhand_version": __version__,

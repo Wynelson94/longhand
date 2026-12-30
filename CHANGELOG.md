@@ -9,6 +9,24 @@ commits and tag annotations of those releases.
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- **A backup repository made public after `backup init` kept receiving
+  pushes.** Visibility is now checked through `gh` before every push, in auto
+  mode too. A public or internal repository gets nothing more, and `doctor`
+  shows why. (#116)
+- **Some GitHub remotes were not recognized, so nothing checked that they were
+  private.** `GitHub.com`, `www.github.com`, `ssh.github.com` and SSH `Host`
+  aliases now count as GitHub. (#116)
+- **One transcript line over 100 MiB could block every later push to GitHub.**
+  That session is now reported and skipped, and the rest are backed up. (#118)
+- **Commits that piled up after failed pushes could pass GitHub's 2 GB push
+  limit.** A large backlog is now pushed one commit at a time. (#118)
+
+---
+
 ## [1.4.0] — 2026-12-30
 
 Fresh installs work again, recall finds work by time phrase, `restore` can no

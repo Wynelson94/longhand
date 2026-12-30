@@ -57,9 +57,16 @@ you named at `init`.
 A GitHub remote must be private. When `gh` is installed and signed in, `init`
 asks it; a public or organization-internal repository is refused outright.
 `--create` runs `gh repo create <owner>/<repo> --private` first. When the
-visibility cannot be checked (no `gh`, or a remote that is not github.com),
+visibility cannot be checked (no `gh`, or a remote that is not on GitHub),
 `init` says so and asks you to type `private` as well; `--yes` skips that
-prompt too.
+prompt too. `GitHub.com`, `www.github.com`, `ssh.github.com`, and an SSH
+`Host` alias for GitHub all count as GitHub.
+
+The same check runs again before every push. If the repository has been made
+public or internal since, nothing more is pushed: the run fails, `longhand
+doctor` shows why, and the commits wait in the clone until the repository is
+private again. What was pushed before stays on GitHub. When `gh` gives no
+answer the push goes ahead.
 
 ## What is uploaded
 
@@ -92,7 +99,12 @@ time is unknown). Transcripts over 40 MB are split into parts on line
 boundaries, under GitHub's 50 MiB warning and well under its 100 MiB block.
 The first upload is committed and pushed in batches of about 500 MB of
 transcript text, so a long upload that is interrupted keeps what it had
-already pushed.
+already pushed. When commits have piled up past about 1 GB (after failed
+pushes, or `--no-push` runs), they are pushed one at a time, because GitHub
+refuses a push over 2 GB.
+
+Lines are never cut, so a single transcript line over 100 MiB cannot go to
+GitHub. That session is reported and skipped, and the others are backed up.
 
 ### Secrets are masked in the copy
 
