@@ -141,7 +141,7 @@ def test_github_visibility_uses_gh_argv(monkeypatch: pytest.MonkeyPatch) -> None
 def test_github_visibility_is_none_when_gh_is_missing_or_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(gitrepo.shutil, "which", lambda name: None)
+    monkeypatch.setattr(gitrepo.shutil, "which", lambda name, **kw: None)
     assert github_visibility("o/r") is None
 
     def failing_run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -170,7 +170,7 @@ def test_github_create_private_argv_and_failure(monkeypatch: pytest.MonkeyPatch)
         github_create_private("o/r", gh="gh")
     assert info.value.stderr == "boom"
 
-    monkeypatch.setattr(gitrepo.shutil, "which", lambda name: None)
+    monkeypatch.setattr(gitrepo.shutil, "which", lambda name, **kw: None)
     with pytest.raises(GitError):
         github_create_private("o/r")
 

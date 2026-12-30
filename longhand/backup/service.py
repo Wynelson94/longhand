@@ -34,7 +34,13 @@ from longhand.backup.export import (
     write_manifest,
     write_readme_if_absent,
 )
-from longhand.backup.gitrepo import GitError, GitRepo, redact_remote
+from longhand.backup.gitrepo import (
+    GitError,
+    GitRepo,
+    github_owner_repo,
+    github_visibility,
+    redact_remote,
+)
 from longhand.backup.merge import (
     OUTCOME_GROWN,
     OUTCOME_NEW,
@@ -55,6 +61,7 @@ CONFIG_NAMESPACE = "backup"
 CONFIG_FILENAME = "config.json"
 AUTO_MIN_INTERVAL_SECONDS = 3600
 BATCH_BYTES_DEFAULT = 500_000_000
+GITHUB_MAX_FILE_BYTES = 100 * 1024 * 1024  # a push holding a bigger file is rejected whole
 STAGING_DIRNAME = ".staging"  # inside the clone (ignored there), so every move is a rename
 LOCK_FILENAME = "backup.lock"
 LOG_FILENAME = "backup.log"
@@ -245,10 +252,13 @@ class RunReport:
 
 
 class _Committer:
-    """Commits and pushes for one run; stops pushing after the first push failure."""
+    """Commits and pushes for one run; stops pushing after the first failed or refused push."""
 
-    def __init__(self, repo: GitRepo, *, push: bool, say: Progress) -> None:
+    def __init__(
+        self, repo: GitRepo, *, push: bool, say: Progress, owner_repo: str | None = None
+    ) -> None:
         self.repo = repo
+        self.owner_repo = owner_repo  # set for a GitHub remote only
         self.push = push
         self.say = say
         self.commits = 0
@@ -266,16 +276,30 @@ class _Committer:
     def push_if_needed(self) -> None:
         if not self.push or self.repo.unpushed_commits() == 0:
             return
+        # Checked before every push, not once at init: a repository can be made
+        # public later. No answer (no gh, not signed in, offline) doesn't block.
+        visibility = github_visibility(self.owner_repo) if self.owner_repo else None
+        if visibility in ("public", "internal"):
+            self._stop_pushing(
+                f"push refused: {self.owner_repo} is {visibility.upper()} on GitHub, so other "
+                "people can read it. Make it private, or run longhand backup init with another "
+                "remote"
+            )
+            self.say(f"not pushed: {self.owner_repo} is {visibility.upper()} on GitHub")
+            return
         try:
             self.repo.push()
         except GitError as exc:
-            self.errors.append(f"push failed: {exc}")
-            self.push = False
-            self.pushed = False
+            self._stop_pushing(f"push failed: {exc}")
             self.say("push failed; later commits stay local until the next run")
         else:
             self.pushed = True
             self.say("pushed")
+
+    def _stop_pushing(self, reason: str) -> None:
+        self.errors.append(reason)
+        self.push = False
+        self.pushed = False
 
     def commit_and_push(self, message: str) -> None:
         self.commit(message)
@@ -457,7 +481,8 @@ def run_backup(
 
     with _backup_lock(data_dir):
         report = RunReport()
-        committer = _Committer(repo, push=push, say=say)
+        owner_repo = github_owner_repo(config.remote) if config.remote else None
+        committer = _Committer(repo, push=push, say=say, owner_repo=owner_repo)
         errors: list[str] = []
         try:
             _run_locked(
@@ -544,7 +569,14 @@ def _run_locked(
                 continue
             kept = index.get(session_id)
             try:
-                exported = export_session(sqlite, row, staging, part_bytes=part_bytes, mask=mask)
+                exported = export_session(
+                    sqlite,
+                    row,
+                    staging,
+                    part_bytes=part_bytes,
+                    mask=mask,
+                    max_file_bytes=GITHUB_MAX_FILE_BYTES if committer.owner_repo else None,
+                )
                 result = reconcile_session(
                     exported,
                     staging,

@@ -16,6 +16,7 @@ import shutil
 import subprocess
 from contextlib import suppress
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from longhand.private_dir import make_private_dir, tighten_dir
 
@@ -29,14 +30,18 @@ _EXT_GUARD = ("-c", "protocol.ext.allow=never")
 # Never let the caller's shell point git at another repository or index.
 _STRIPPED_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")
 _GH_TIMEOUT_SECONDS = 60
+_SSH_TIMEOUT_SECONDS = 10
+# launchd and cron run without Homebrew on PATH, and auto mode runs there.
+_GH_FALLBACK_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin")
+
+# GitHub refuses a push over 2 GB. The size is git's own estimate, so stay well under.
+SINGLE_PUSH_BYTES = 1_000_000_000
 
 _URL_RE = re.compile(r"^(?:https|ssh|file)://\S+$")
-_SCP_RE = re.compile(r"^[\w.-]+@[\w.-]+:\S+$")
+_SCP_RE = re.compile(r"^[\w.-]+@(?P<host>[\w.-]+):(?P<path>\S+)$")
 _USERINFO_RE = re.compile(r"://[^/\s]+@")  # greedy: a password may itself hold an @
-_GITHUB_RE = re.compile(
-    r"^(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
-    r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?$"
-)
+_GITHUB_HOSTS = ("github.com", "www.github.com", "ssh.github.com")
+_OWNER_REPO_RE = re.compile(r"/*([\w.-]+)/([\w.-]+?)(?:\.git)?/?")
 
 
 def redact_remote(remote: str) -> str:
@@ -81,12 +86,64 @@ def validate_remote(remote: str) -> str:
     )
 
 
+def _ssh_hostname(host: str) -> str | None:
+    """The real host behind an ssh ``Host`` alias, per ``ssh -G`` (which never connects)."""
+    ssh = shutil.which("ssh")
+    if ssh is None:
+        return None
+    try:
+        proc = subprocess.run(
+            [ssh, "-G", "--", host],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdin=subprocess.DEVNULL,
+            timeout=_SSH_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in proc.stdout.splitlines():
+        key, _, value = line.partition(" ")
+        if key.lower() == "hostname":
+            return value.strip() or None
+    return None
+
+
 def github_owner_repo(remote: str) -> str | None:
-    """``owner/repo`` for a github.com remote in any of its usual forms, else ``None``."""
-    match = _GITHUB_RE.match(remote.strip())
+    """``owner/repo`` for a github.com remote however it is spelled, else ``None``.
+
+    The host is compared without case, and ``www.``, ``ssh.github.com`` and an
+    ssh ``Host`` alias that resolves to GitHub all count.
+    """
+    remote = remote.strip()
+    over_ssh = True
+    if _URL_RE.match(remote):
+        try:
+            parts = urlsplit(remote)
+            host, path = parts.hostname or "", parts.path
+        except ValueError:
+            return None
+        if parts.scheme == "file":
+            return None
+        over_ssh = parts.scheme == "ssh"
+    else:
+        scp = _SCP_RE.match(remote)
+        if scp is None:
+            return None
+        host, path = scp.group("host"), scp.group("path")
+    match = _OWNER_REPO_RE.fullmatch(path)
     if match is None:
         return None
+    if host.lower() not in _GITHUB_HOSTS:
+        real = _ssh_hostname(host) if over_ssh and host else None
+        if real is None or real.lower() not in _GITHUB_HOSTS:
+            return None
     return f"{match.group(1)}/{match.group(2)}"
+
+
+def _gh_executable() -> str | None:
+    return shutil.which("gh") or shutil.which("gh", path=os.pathsep.join(_GH_FALLBACK_DIRS))
 
 
 def _run_gh(gh: str, *args: str) -> subprocess.CompletedProcess[str]:
@@ -103,7 +160,7 @@ def _run_gh(gh: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 def github_visibility(owner_repo: str, *, gh: str | None = None) -> str | None:
     """``private`` / ``public`` / ``internal`` per ``gh``; ``None`` when it cannot be determined."""
-    gh = gh or shutil.which("gh")
+    gh = gh or _gh_executable()
     if gh is None:
         return None
     try:
@@ -118,7 +175,7 @@ def github_visibility(owner_repo: str, *, gh: str | None = None) -> str | None:
 
 
 def github_create_private(owner_repo: str, *, gh: str | None = None) -> None:
-    gh = gh or shutil.which("gh")
+    gh = gh or _gh_executable()
     if gh is None:
         raise GitError("gh is not installed; create the private repository yourself and re-run")
     try:
@@ -304,7 +361,38 @@ class GitRepo:
         self.run("commit", "-q", "-m", message)
         return True
 
+    def _unpushed_shas(self) -> list[str]:
+        """Oldest first; every commit when origin has no such branch yet."""
+        upstream = f"refs/remotes/origin/{self.current_branch()}"
+        known = self.run("rev-parse", "--verify", "-q", upstream, check=False).returncode == 0
+        commits = f"{upstream}..HEAD" if known else "HEAD"
+        return self.run("rev-list", "--reverse", "--first-parent", commits).stdout.split()
+
+    def _pack_bytes(self, first: str) -> int | None:
+        """About what pushing ``first`` through HEAD sends; ``None`` when git can't say."""
+        parent = self.run("rev-parse", "--verify", "-q", f"{first}^", check=False).stdout.strip()
+        commits = f"{parent}..HEAD" if parent else "HEAD"
+        # --disk-usage needs git 2.31.
+        proc = self.run("rev-list", "--objects", "--disk-usage", commits, check=False)
+        try:
+            return int(proc.stdout.strip()) if proc.returncode == 0 else None
+        except ValueError:
+            return None
+
     def push(self) -> None:
+        """Push the branch; a backlog too big for one push goes up a commit at a time.
+
+        Commits pile up after failed pushes and ``--no-push`` runs. Each one is a
+        batch sized to be pushed on its own, but together they can pass the 2 GB
+        GitHub accepts, and then no later run would get through either.
+        """
+        pending = self._unpushed_shas()
+        if len(pending) > 1:
+            size = self._pack_bytes(pending[0])
+            if size is None or size > SINGLE_PUSH_BYTES:
+                branch = self.current_branch()
+                for sha in pending[:-1]:
+                    self.run("push", "-q", "origin", f"{sha}:refs/heads/{branch}")
         self.run("push", "-q", "-u", "origin", "HEAD")
 
     def git_dir_bytes(self) -> int:
