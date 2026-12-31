@@ -9,7 +9,7 @@ description = "Persistent local memory for Claude Code. Total recall from your s
 readme = "README.md"
 license = { text = "MIT" }
 authors = [
-    { name = "Nate Nelson", email = "wynelson94@gmail.com" },
+    { name = "Nate Nelson" },
 ]
 requires-python = ">=3.10"
 keywords = ["claude", "claude-code", "ai-memory", "mcp", "total-recall", "forensic", "search", "recall"]
