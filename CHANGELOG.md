@@ -13,6 +13,8 @@ commits and tag annotations of those releases.
 
 ### Fixed
 
+- **The package listed a contact address that was never the maintainer's.** It is
+  gone from the package details. To get in touch, open an issue on GitHub.
 - **A backup repository made public after `backup init` kept receiving
   pushes.** Visibility is now checked through `gh` before every push, in auto
   mode too. A public or internal repository gets nothing more, and `doctor`
